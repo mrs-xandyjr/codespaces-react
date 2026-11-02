@@ -395,20 +395,22 @@ export default function App() {
   const [tags, setTags] = useState(DEFAULT_TAGS);
   const [stemUnits, setStemUnits] = useState(DEFAULT_STEM_UNITS);
 
-  // Layout Minimization States
-  const [minimizedDayIds, setMinimizedDayIds] = useState([]);
-  const [autoFitLaneDayIds, setAutoFitLaneDayIds] = useState([]);
+  // Layout Minimization States: Default empty days minimized & all lanes fitted by default
+  const [minimizedDayIds, setMinimizedDayIds] = useState([
+    '2027-01-21', '2027-01-22', '2027-01-23', '2027-01-24', '2027-01-25', '2027-01-26', '2027-01-27'
+  ]);
+  const [autoFitLaneDayIds, setAutoFitLaneDayIds] = useState(EVENT_DATES.map(d => d.id));
 
-  // Dynamic Date and Time Display Range States
+  // Dynamic Date and Time Display Range States (Default: 7:00 AM to 5:00 PM)
   const [startDateFilter, setStartDateFilter] = useState('2027-01-21');
   const [endDateFilter, setEndDateFilter] = useState('2027-01-26');
-  const [gridStartTime, setGridStartTime] = useState('06:00'); // 6:00 AM
-  const [gridEndTime, setGridEndTime] = useState('18:00');   // 6:00 PM
+  const [gridStartTime, setGridStartTime] = useState('07:00'); // 7:00 AM
+  const [gridEndTime, setGridEndTime] = useState('17:00');   // 5:00 PM
   const [isRangeSettingsOpen, setIsRangeSettingsOpen] = useState(false);
 
-  // Calendar Width & Height Scaling States (100% to 500%)
-  const [gridWidthScale, setGridWidthScale] = useState(100);
-  const [gridHeightScale, setGridHeightScale] = useState(100);
+  // Calendar Width & Height Scales default to 200% W and 200% H
+  const [gridWidthScale, setGridWidthScale] = useState(200);
+  const [gridHeightScale, setGridHeightScale] = useState(200);
 
   // Hover 1-Second Activity Details Popover State
   const [hoverPopover, setHoverPopover] = useState(null);
@@ -426,7 +428,7 @@ export default function App() {
   const totalGridMins = useMemo(() => currentEndMins - currentStartMins, [currentStartMins, currentEndMins]);
 
   // Ref to store time range for mouse move listeners
-  const timeRangeRef = useRef({ startMins: 360, endMins: 1080, totalMins: 720 });
+  const timeRangeRef = useRef({ startMins: 420, endMins: 1020, totalMins: 600 });
   useEffect(() => {
     timeRangeRef.current = {
       startMins: currentStartMins,
@@ -628,7 +630,14 @@ export default function App() {
       (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
-          if (Array.isArray(data.activities)) setActivities(data.activities);
+          if (Array.isArray(data.activities)) {
+            setActivities(data.activities);
+            // Automatically minimize empty days on load
+            const emptyIds = EVENT_DATES
+              .filter(d => data.activities.filter(a => a.date === d.id).length === 0)
+              .map(d => d.id);
+            setMinimizedDayIds(emptyIds);
+          }
           if (Array.isArray(data.tags)) setTags(data.tags);
           if (Array.isArray(data.stemUnits)) setStemUnits(data.stemUnits);
           setSyncStatus('synced');
@@ -1280,7 +1289,7 @@ export default function App() {
           style={{ top: `${hoverPopover.y}px`, left: `${hoverPopover.x}px` }}
           onMouseEnter={handlePopoverMouseEnter}
           onMouseLeave={handlePopoverMouseLeave}
-          className={`fixed z-50 w-72 p-4 rounded-xl shadow-2xl border transition-opacity duration-200 pointer-events-auto no-print ${
+          className={`fixed z-50 w-72 p-4 rounded-xl shadow-2xl border transition-opacity duration-200 pointer-events-auto no-print max-h-96 overflow-y-auto ${
             darkMode ? 'bg-slate-900/95 border-slate-700 text-slate-100' : 'bg-white/95 border-slate-300 text-slate-800'
           }`}
         >
@@ -1327,7 +1336,7 @@ export default function App() {
             )}
           </div>
 
-          <h4 className="font-bold text-sm leading-snug mb-2.5 text-slate-900 dark:text-slate-100">
+          <h4 className="font-bold text-sm leading-snug mb-2.5 text-slate-900 dark:text-slate-100 break-words whitespace-normal">
             {hoverPopover.act.title}
           </h4>
 
@@ -1345,9 +1354,9 @@ export default function App() {
             </div>
 
             {hoverPopover.act.venue && (
-              <div className="flex items-center space-x-2 text-rose-600 dark:text-rose-400 font-semibold">
+              <div className="flex items-center space-x-2 text-rose-600 dark:text-rose-400 font-semibold break-words">
                 <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="truncate">{hoverPopover.act.venue}</span>
+                <span className="break-words">{hoverPopover.act.venue}</span>
               </div>
             )}
 
@@ -1359,7 +1368,7 @@ export default function App() {
             )}
 
             {hoverPopover.act.description && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed max-h-32 overflow-y-auto pr-1 whitespace-pre-wrap select-text">
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap break-words select-text">
                 {hoverPopover.act.description}
               </div>
             )}
@@ -1372,7 +1381,7 @@ export default function App() {
                     <span
                       key={tName}
                       style={{ backgroundColor: tagObj ? tagObj.color : '#cbd5e1' }}
-                      className="text-slate-900 text-[10px] px-2 py-0.5 rounded font-bold border border-slate-300/50 shadow-xs"
+                      className="text-slate-900 text-[10px] px-2 py-0.5 rounded font-bold border border-slate-300/50 shadow-xs break-words"
                     >
                       {tName}
                     </span>
@@ -1599,11 +1608,11 @@ export default function App() {
                 />
               </div>
 
-              {(gridWidthScale !== 100 || gridHeightScale !== 100) && (
+              {(gridWidthScale !== 200 || gridHeightScale !== 200) && (
                 <button
-                  onClick={() => { setGridWidthScale(100); setGridHeightScale(100); }}
+                  onClick={() => { setGridWidthScale(200); setGridHeightScale(200); }}
                   className="text-[10px] text-blue-500 hover:underline font-bold pl-1"
-                  title="Reset Grid Dimensions to Default"
+                  title="Reset Grid Dimensions to Default (200% W, 200% H)"
                 >
                   Reset
                 </button>
@@ -2114,7 +2123,7 @@ export default function App() {
                       const isBeingDragged = draggingAct?.actId === act.id;
 
                       let cardStyle = {};
-                      let cardClasses = "absolute rounded-md p-1.5 shadow-sm border transition-all text-xs overflow-hidden flex flex-col justify-between group/card select-none ";
+                      let cardClasses = "absolute rounded-md p-1.5 shadow-sm border transition-all text-xs overflow-hidden max-h-full flex flex-col justify-between group/card select-none break-words whitespace-normal ";
 
                       if (!isReadOnly && !batchMode) {
                         cardClasses += "cursor-grab active:cursor-grabbing ";
@@ -2164,7 +2173,7 @@ export default function App() {
                           }}
                           className={cardClasses}
                         >
-                          <div>
+                          <div className="overflow-hidden w-full">
                             {act.stemUnits && act.stemUnits.length > 0 && (
                               <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[9px] px-1 py-0.5 uppercase tracking-wider text-center truncate border-b border-amber-400/30 rounded-t-sm mb-1 shadow-xs">
                                 {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
@@ -2172,7 +2181,7 @@ export default function App() {
                             )}
 
                             <div className="flex items-start justify-between gap-1">
-                              <div className="font-bold truncate text-[11px] leading-tight">
+                              <div className="font-bold text-[11px] leading-tight break-words truncate">
                                 {act.title}
                               </div>
 
@@ -2181,7 +2190,7 @@ export default function App() {
                                   type="checkbox"
                                   checked={isSelected}
                                   onChange={() => { }}
-                                  className="rounded border-slate-400 text-blue-600 focus:ring-0 no-print"
+                                  className="rounded border-slate-400 text-blue-600 focus:ring-0 no-print flex-shrink-0"
                                 />
                               )}
                             </div>
@@ -2201,12 +2210,12 @@ export default function App() {
                             {act.pax && (
                               <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate text-indigo-900 dark:text-indigo-200">
                                 <Users className="w-2.5 h-2.5 flex-shrink-0 text-indigo-600" />
-                                <span className="truncate">{act.pax} Pax</span>
+                                <span>{act.pax} Pax</span>
                               </div>
                             )}
                           </div>
 
-                          <div>
+                          <div className="w-full mt-1 overflow-hidden">
                             {isTagConf && (
                               <div className="bg-red-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
                                 <AlertTriangle className="w-2.5 h-2.5" />
@@ -2222,9 +2231,9 @@ export default function App() {
                             )}
 
                             {!isTagConf && !isVenueConf && act.tags && act.tags.length > 0 && (
-                              <div className="flex flex-wrap gap-0.5 mt-1">
+                              <div className="flex flex-wrap gap-0.5 mt-1 overflow-hidden">
                                 {act.tags.map(t => (
-                                  <span key={t} className="bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 text-[9px] px-1 py-0.2 rounded font-semibold border border-slate-300 dark:border-slate-700">
+                                  <span key={t} className="bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 text-[9px] px-1 py-0.2 rounded font-semibold border border-slate-300 dark:border-slate-700 truncate">
                                     {t}
                                   </span>
                                 ))}
@@ -2744,7 +2753,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 3: Full-Screen Single Day View Modal */}
+      {/* MODAL 3: Full-Screen Single Day View Modal (Internal Scrollbars Preserved Here) */}
       {expandedDay && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 print-modal-container">
           <div className={`w-full h-full max-w-none rounded-2xl border shadow-2xl flex flex-col p-4 sm:p-6 overflow-hidden ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
@@ -2891,7 +2900,7 @@ export default function App() {
                     const multiBg = getMultiTagBackground(act.tags, tags);
                     const isBeingDragged = draggingAct?.actId === act.id;
 
-                    let cardClasses = "absolute rounded-lg p-3 border border-slate-300 shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none ";
+                    let cardClasses = "absolute rounded-lg p-3 border border-slate-300 shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none overflow-auto max-h-full break-words whitespace-normal ";
                     if (!isReadOnly && !batchMode) {
                       cardClasses += "cursor-grab active:cursor-grabbing ";
                     }
@@ -2912,18 +2921,18 @@ export default function App() {
                         onMouseDown={(e) => handleMouseDown(e, act, false)}
                         className={cardClasses}
                       >
-                        <div>
+                        <div onMouseDown={(e) => e.stopPropagation()} className="overflow-auto w-full">
                           {act.stemUnits && act.stemUnits.length > 0 && (
-                            <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[10px] px-2 py-1 uppercase tracking-wider text-center truncate border-b border-amber-400/30 rounded-t-md mb-1.5 shadow-xs">
+                            <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[10px] px-2 py-1 uppercase tracking-wider text-center break-words border-b border-amber-400/30 rounded-t-md mb-1.5 shadow-xs">
                               {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
                             </div>
                           )}
 
                           <div className="flex items-start justify-between gap-1">
-                            <div className="font-bold text-sm sm:text-base leading-snug">{act.title}</div>
+                            <div className="font-bold text-sm sm:text-base leading-snug break-words">{act.title}</div>
 
                             {!isReadOnly && !batchMode && (
-                              <div className="opacity-0 group-hover/daycard:opacity-100 flex items-center space-x-1 bg-slate-900/80 text-white rounded p-1 transition no-print z-20">
+                              <div className="opacity-0 group-hover/daycard:opacity-100 flex items-center space-x-1 bg-slate-900/80 text-white rounded p-1 transition no-print z-20 flex-shrink-0">
                                 <button
                                   onClick={(e) => { e.stopPropagation(); handleCopyActivity(act); }}
                                   className="p-0.5 hover:text-emerald-400"
@@ -2951,13 +2960,13 @@ export default function App() {
 
                           <div className="text-xs font-mono font-medium opacity-90 mt-1 flex items-center space-x-1">
                             <Clock className="w-3.5 h-3.5 flex-shrink-0" />
-                            <span>{format12H(act.startTime)} - {format12H(act.endTime)}</span>
+                            <span className="break-words">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
                           </div>
 
                           {act.venue && (
-                            <div className="text-xs font-semibold flex items-center space-x-1 mt-1 text-rose-800">
+                            <div className="text-xs font-semibold flex items-center space-x-1 mt-1 text-rose-800 break-words">
                               <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                              <span>{act.venue}</span>
+                              <span className="break-words">{act.venue}</span>
                             </div>
                           )}
 
@@ -2971,19 +2980,21 @@ export default function App() {
                           {act.description && (
                             <div
                               onMouseDown={(e) => e.stopPropagation()}
-                              className="text-xs mt-1.5 opacity-90 max-h-28 overflow-y-auto pr-1 whitespace-pre-wrap select-text cursor-text border-t border-black/10 dark:border-white/10 pt-1"
+                              className="text-xs mt-1.5 opacity-90 max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap break-words select-text cursor-text border-t border-black/10 dark:border-white/10 pt-1"
                             >
                               {act.description}
                             </div>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap gap-1 mt-2">
-                          {act.tags.map(t => (
-                            <span key={t} className="bg-white/90 text-slate-900 text-[10px] px-2 py-0.5 rounded-md font-bold border border-slate-300 shadow-xs">
-                              {t}
-                            </span>
-                          ))}
+                        <div onMouseDown={(e) => e.stopPropagation()} className="w-full mt-2">
+                          <div className="flex flex-wrap gap-1">
+                            {act.tags.map(t => (
+                              <span key={t} className="bg-white/90 text-slate-900 text-[10px] px-2 py-0.5 rounded-md font-bold border border-slate-300 shadow-xs break-words">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
                         </div>
 
                         {!isReadOnly && !batchMode && (
