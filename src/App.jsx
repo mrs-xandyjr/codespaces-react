@@ -105,6 +105,17 @@ const DEFAULT_INITIAL_ACTIVITIES = [
   }
 ];
 
+const DEFAULT_SAVED_VENUES = ['Gymnasium / Main Stage'];
+
+// Parse comma-separated venue string into clean array of individual venues
+function parseVenues(venueStr) {
+  if (!venueStr || typeof venueStr !== 'string') return [];
+  return venueStr
+    .split(',')
+    .map(v => v.trim())
+    .filter(v => v.length > 0);
+}
+
 // Convert "HH:MM" string to minutes from midnight
 function timeToMins(timeStr) {
   if (!timeStr) return 0;
@@ -134,7 +145,7 @@ function snapTo5Mins(mins) {
 }
 
 /**
- * Detects Tag Conflicts (shared tags on time overlap) and Venue Conflicts (shared venue on time overlap)
+ * Detects Tag Conflicts (shared tags on time overlap) and Multi-Venue Conflicts (any shared venue on time overlap)
  */
 function detectConflicts(activities) {
   const conflictMap = new Map();
@@ -159,11 +170,11 @@ function detectConflicts(activities) {
           conflictMap.get(b.id).tagConflict = true;
         }
 
-        if (
-          a.venue && b.venue &&
-          a.venue.trim().length > 0 &&
-          a.venue.trim().toLowerCase() === b.venue.trim().toLowerCase()
-        ) {
+        const aVenues = parseVenues(a.venue).map(v => v.toLowerCase());
+        const bVenues = parseVenues(b.venue).map(v => v.toLowerCase());
+        const hasSharedVenue = aVenues.some(v => bVenues.includes(v));
+
+        if (hasSharedVenue) {
           conflictMap.get(a.id).venueConflict = true;
           conflictMap.get(b.id).venueConflict = true;
         }
@@ -174,18 +185,11 @@ function detectConflicts(activities) {
 }
 
 /**
- * Advanced SYP Sub-lane & Overlap Bumping Layout Engine:
- * 1) Multi-SYP Splitting: If an activity has multiple SYP tags (e.g. SYP Bio & SYP Phys),
- *    it generates 2 separate visual blocks in their respective sub-lanes.
- * 2) 1/3 Sub-lane Partitioning: Unbumped SYP activities occupy 1/3 each of the combined
- *    width of Grade 11 & Grade 12 lanes. Priority in lane positioning is based on SYP tag.
- * 3) Overlap Bumping: If an SYP activity overlaps in time with any regular Grade 11 or
- *    Grade 12 activity, it gets bumped to a dedicated SYP lane to the right of Grade 12.
+ * Advanced SYP Sub-lane & Overlap Bumping Layout Engine
  */
 function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLanes = false) {
   if (!dayActivities || dayActivities.length === 0) return [];
 
-  // Helper for time overlap
   const doTimeOverlap = (a, b) => {
     const aStart = timeToMins(a.startTime);
     const aEnd = timeToMins(a.endTime);
@@ -194,7 +198,6 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     return aStart < bEnd && bStart < aEnd;
   };
 
-  // Step 1: Expand activities that have multiple SYP tags into separate visual items
   const expandedActs = [];
   dayActivities.forEach(act => {
     const actSypTags = act.tags ? act.tags.filter(t => SYP_TAGS.includes(t)) : [];
@@ -214,19 +217,16 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     }
   });
 
-  // Step 2: Identify regular Grade 11 & Grade 12 activities (tagged G11/G12 with NO SYP tags)
   const regularG11G12Acts = dayActivities.filter(act => {
     const hasG11G12 = act.tags && act.tags.some(t => t === 'Grade 11' || t === 'Grade 12');
     const hasSYP = act.tags && act.tags.some(t => SYP_TAGS.includes(t));
     return hasG11G12 && !hasSYP;
   });
 
-  // Step 3: Determine which SYP items get bumped to the right of Grade 12
   const bumpedSypTagsOnDay = new Set();
   expandedActs.forEach(item => {
     const itemSypTag = item._sypSplitTag || (item.tags ? item.tags.find(t => SYP_TAGS.includes(t)) : null);
     if (itemSypTag) {
-      // Bumps if it overlaps in time with ANY regular Grade 11 or Grade 12 activity
       const isBumped = regularG11G12Acts.some(gAct => doTimeOverlap(item, gAct));
       item._isBumped = isBumped;
       if (isBumped) {
@@ -237,10 +237,8 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     }
   });
 
-  // Sort bumped SYP tags in standard priority order: SYP (Bio), SYP (Chem), SYP (Phys)
   const sortedBumpedSypLanes = SYP_TAGS.filter(t => bumpedSypTagsOnDay.has(t));
 
-  // Collect other non-grade, non-SYP tags on this day
   const nonGradeNonSypTags = new Set();
   dayActivities.forEach(act => {
     if (act.tags) {
@@ -261,10 +259,8 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     return a.localeCompare(b);
   });
 
-  // All Track Columns on this day: Base Grade Lanes + Bumped SYP Lanes + Other Custom Tag Lanes
   const allDayTracks = [...FIXED_GRADE_TAGS, ...sortedBumpedSypLanes, ...sortedOtherTags];
 
-  // Active tags set on day for Auto-Fit
   const activeTagsOnDay = new Set();
   dayActivities.forEach(act => {
     if (act.tags) act.tags.forEach(t => activeTagsOnDay.add(t));
@@ -275,11 +271,10 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     return syp && !item._isBumped;
   });
 
-  // Track Weights for horizontal grid spacing
   const trackWeights = allDayTracks.map(trackTag => {
     if (isAutoFitLanes && FIXED_GRADE_TAGS.includes(trackTag)) {
       if ((trackTag === 'Grade 11' || trackTag === 'Grade 12') && hasNonBumpedSYP) {
-        return 1; // Preserve Grade 11 & 12 lane width if non-bumped SYP sub-lanes are rendered
+        return 1;
       }
       return activeTagsOnDay.has(trackTag) ? 1 : 0;
     }
@@ -306,7 +301,6 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
   const trackIndexMap = {};
   allDayTracks.forEach((t, idx) => { trackIndexMap[t] = idx; });
 
-  // Calculate combined Grade 11 + Grade 12 Zone
   const g11Idx = trackIndexMap['Grade 11'];
   const g12Idx = trackIndexMap['Grade 12'];
   const g11_12_left = trackOffsets[g11Idx];
@@ -319,7 +313,6 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     'SYP (Phys)': g11_12_left + 2 * sypSublaneWidth,
   };
 
-  // Compute exact left and width percentages for each item
   return expandedActs.map(item => {
     const tagsInItem = item.tags || [];
     const sypTag = item._sypSplitTag || tagsInItem.find(t => SYP_TAGS.includes(t));
@@ -329,19 +322,16 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
 
     if (sypTag) {
       if (item._isBumped) {
-        // Positioned strictly in its bumped lane to the right of Grade 12
         if (sypTag in trackIndexMap) {
           const idx = trackIndexMap[sypTag];
           left = trackOffsets[idx];
           width = trackWidths[idx];
         }
       } else {
-        // Positioned strictly in its 1/3 sub-lane under Grade 11 & Grade 12
         left = sypSublaneMap[sypTag] !== undefined ? sypSublaneMap[sypTag] : g11_12_left;
         width = sypSublaneWidth;
       }
     } else {
-      // Standard Grade positioning
       const matchingIndices = [];
       const gradeTags = tagsInItem.filter(t => FIXED_GRADE_TAGS.includes(t));
       const effectiveTags = gradeTags.length > 0 ? gradeTags : tagsInItem;
@@ -370,7 +360,6 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
   });
 }
 
-// Smooth pastel multi-tag linear gradient background
 function getMultiTagBackground(actTags, allTags) {
   if (!actTags || actTags.length === 0) return '#e5e7eb';
   const tagColors = actTags.map(tName => {
@@ -384,50 +373,42 @@ function getMultiTagBackground(actTags, allTags) {
 }
 
 export default function App() {
-  // Firebase Authentication States
   const [currentUser, setCurrentUser] = useState(null);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
-  // Core Data States
   const [activities, setActivities] = useState([]);
   const [tags, setTags] = useState(DEFAULT_TAGS);
   const [stemUnits, setStemUnits] = useState(DEFAULT_STEM_UNITS);
+  const [savedVenues, setSavedVenues] = useState(DEFAULT_SAVED_VENUES);
 
-  // Layout Minimization States: Default empty days minimized & all lanes fitted by default
   const [minimizedDayIds, setMinimizedDayIds] = useState([
     '2027-01-21', '2027-01-22', '2027-01-23', '2027-01-24', '2027-01-25', '2027-01-26', '2027-01-27'
   ]);
   const [autoFitLaneDayIds, setAutoFitLaneDayIds] = useState(EVENT_DATES.map(d => d.id));
 
-  // Dynamic Date and Time Display Range States (Default: 7:00 AM to 5:00 PM)
   const [startDateFilter, setStartDateFilter] = useState('2027-01-21');
   const [endDateFilter, setEndDateFilter] = useState('2027-01-26');
   const [gridStartTime, setGridStartTime] = useState('07:00'); // 7:00 AM
   const [gridEndTime, setGridEndTime] = useState('17:00');   // 5:00 PM
   const [isRangeSettingsOpen, setIsRangeSettingsOpen] = useState(false);
 
-  // Calendar Width & Height Scales default to 200% W and 200% H
   const [gridWidthScale, setGridWidthScale] = useState(200);
   const [gridHeightScale, setGridHeightScale] = useState(200);
 
-  // Hover 1-Second Activity Details Popover State
   const [hoverPopover, setHoverPopover] = useState(null);
   const hoverTimerRef = useRef(null);
   const popoverLeaveTimerRef = useRef(null);
 
-  // Undo / Redo History Stacks
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
   const dragSnapshotRef = useRef(null);
 
-  // Derived Range Math
   const currentStartMins = useMemo(() => timeToMins(gridStartTime), [gridStartTime]);
   const currentEndMins = useMemo(() => Math.max(timeToMins(gridEndTime), currentStartMins + 60), [gridEndTime, currentStartMins]);
   const totalGridMins = useMemo(() => currentEndMins - currentStartMins, [currentStartMins, currentEndMins]);
 
-  // Ref to store time range for mouse move listeners
   const timeRangeRef = useRef({ startMins: 420, endMins: 1020, totalMins: 600 });
   useEffect(() => {
     timeRangeRef.current = {
@@ -437,19 +418,16 @@ export default function App() {
     };
   }, [currentStartMins, currentEndMins, totalGridMins]);
 
-  // Filtered Display Dates based on Range Selection
   const displayedDates = useMemo(() => {
     return EVENT_DATES.filter(d => d.id >= startDateFilter && d.id <= endDateFilter);
   }, [startDateFilter, endDateFilter]);
 
-  // List of days with 0 scheduled activities
   const emptyDayIds = useMemo(() => {
     return displayedDates
       .filter(d => activities.filter(a => a.date === d.id).length === 0)
       .map(d => d.id);
   }, [displayedDates, activities]);
 
-  // Dynamic Grid Template Columns definition considering minimized day widths
   const gridColumnsTemplate = useMemo(() => {
     const colSpecs = displayedDates.map(d =>
       minimizedDayIds.includes(d.id) ? '48px' : 'minmax(120px, 1fr)'
@@ -457,7 +435,6 @@ export default function App() {
     return `80px ${colSpecs.join(' ')}`;
   }, [displayedDates, minimizedDayIds]);
 
-  // Refs to access current state inside global event listeners
   const activitiesRef = useRef(activities);
   useEffect(() => {
     activitiesRef.current = activities;
@@ -473,7 +450,11 @@ export default function App() {
     stemUnitsRef.current = stemUnits;
   }, [stemUnits]);
 
-  // Sync & Sharing States
+  const savedVenuesRef = useRef(savedVenues);
+  useEffect(() => {
+    savedVenuesRef.current = savedVenues;
+  }, [savedVenues]);
+
   const [syncStatus, setSyncStatus] = useState('connecting');
   const [isReadOnly, setIsReadOnly] = useState(true);
   const [readOnlyBanner, setReadOnlyBanner] = useState(false);
@@ -481,7 +462,6 @@ export default function App() {
   const [isQuickStartOpen, setIsQuickStartOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState('');
 
-  // UI Navigation & View States
   const [darkMode, setDarkMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTagFilters, setSelectedTagFilters] = useState([]);
@@ -491,40 +471,38 @@ export default function App() {
   const [batchMode, setBatchMode] = useState(false);
   const [selectedActIds, setSelectedActIds] = useState(new Set());
 
-  // Modals & Dialogs
   const [isActivityModalOpen, setIsActivityModalOpen] = useState(false);
   const [editingActivity, setEditingActivity] = useState(null);
   const [expandedDay, setExpandedDay] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState(null);
 
-  // Tag Management State
   const [isTagModalOpen, setIsTagModalOpen] = useState(false);
   const [editingTagId, setEditingTagId] = useState(null);
   const [tagNameInput, setTagNameInput] = useState('');
   const [tagColorInput, setTagColorInput] = useState('#93c5fd');
 
-  // Drag-and-Drop Reordering States
   const [draggedTagIndex, setDraggedTagIndex] = useState(null);
   const [dragOverTagIndex, setDragOverTagIndex] = useState(null);
   const [draggedStemIndex, setDraggedStemIndex] = useState(null);
   const [dragOverStemIndex, setDragOverStemIndex] = useState(null);
 
-  // Form State for Activity Add/Edit
+  // Activity Form State (including Multi-Venue Chips & Custom Dropdown)
   const [formTitle, setFormTitle] = useState('');
   const [formDate, setFormDate] = useState('2027-01-21');
   const [formStartTime, setFormStartTime] = useState('08:00');
   const [formEndTime, setFormEndTime] = useState('09:00');
-  const [formVenue, setFormVenue] = useState('');
+  const [formVenues, setFormVenues] = useState([]);
+  const [venueInputText, setVenueInputText] = useState('');
+  const [isVenueDropdownOpen, setIsVenueDropdownOpen] = useState(false);
+  const venueDropdownRef = useRef(null);
   const [formDescription, setFormDescription] = useState('');
   const [formTags, setFormTags] = useState([]);
   const [formStemUnits, setFormStemUnits] = useState([]);
   const [formPax, setFormPax] = useState('');
 
-  // Dragging and Resizing state tracking
   const [draggingAct, setDraggingAct] = useState(null);
 
-  // Generated Live Share Link and Embed Code
   const liveShareUrl = useMemo(() => {
     return 'https://ymsat2027-sched.vercel.app/#mode=view';
   }, []);
@@ -533,7 +511,6 @@ export default function App() {
     return `<iframe src="${liveShareUrl}" width="100%" height="800px" frameborder="0" style="border:0;" allowfullscreen></iframe>`;
   }, [liveShareUrl]);
 
-  // Firebase Auth Observer Hook
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
@@ -549,7 +526,6 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Admin Login Handler
   const handleAdminLogin = async (e) => {
     e.preventDefault();
     try {
@@ -562,43 +538,40 @@ export default function App() {
     }
   };
 
-  // Admin Logout Handler
   const handleAdminLogout = () => {
     signOut(auth);
   };
 
-  // Effect for Closing Filter Menu on Outside Click
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (filterMenuRef.current && !filterMenuRef.current.contains(e.target)) {
         setIsFilterMenuOpen(false);
+      }
+      if (venueDropdownRef.current && !venueDropdownRef.current.contains(e.target)) {
+        setIsVenueDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Toggle Day Minimization
   const toggleMinimizeDay = (dayId) => {
     setMinimizedDayIds(prev =>
       prev.includes(dayId) ? prev.filter(id => id !== dayId) : [...prev, dayId]
     );
   };
 
-  // Toggle Per-Day Empty Grade Lanes Minimization
   const toggleAutoFitDayLanes = (dayId) => {
     setAutoFitLaneDayIds(prev =>
       prev.includes(dayId) ? prev.filter(id => id !== dayId) : [...prev, dayId]
     );
   };
 
-  // Reset all minimizations
   const handleResetWidths = () => {
     setMinimizedDayIds([]);
     setAutoFitLaneDayIds([]);
   };
 
-  // Effect 1: Detect Hash Mode for View-Only Execution & Trigger Quick Start Modal
   useEffect(() => {
     const handleHash = () => {
       const hash = window.location.hash;
@@ -621,7 +594,6 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHash);
   }, [currentUser]);
 
-  // Effect 2: Real-time Firestore Synchronization for BOTH Admin and Read-Only Views
   useEffect(() => {
     const docRef = doc(db, "schedules", FIREBASE_DOC_PATH);
 
@@ -632,7 +604,6 @@ export default function App() {
           const data = docSnap.data();
           if (Array.isArray(data.activities)) {
             setActivities(data.activities);
-            // Automatically minimize empty days on load
             const emptyIds = EVENT_DATES
               .filter(d => data.activities.filter(a => a.date === d.id).length === 0)
               .map(d => d.id);
@@ -640,17 +611,29 @@ export default function App() {
           }
           if (Array.isArray(data.tags)) setTags(data.tags);
           if (Array.isArray(data.stemUnits)) setStemUnits(data.stemUnits);
+
+          if (Array.isArray(data.savedVenues)) {
+            setSavedVenues(data.savedVenues);
+          } else if (Array.isArray(data.activities)) {
+            // Backward compatibility: bootstrap savedVenues from existing activities
+            const venueSet = new Set();
+            data.activities.forEach(a => parseVenues(a.venue).forEach(v => venueSet.add(v)));
+            setSavedVenues(Array.from(venueSet));
+          }
+
           setSyncStatus('synced');
         } else if (!isReadOnly) {
           const initialData = {
             activities: DEFAULT_INITIAL_ACTIVITIES,
             tags: DEFAULT_TAGS,
             stemUnits: DEFAULT_STEM_UNITS,
+            savedVenues: DEFAULT_SAVED_VENUES,
             createdAt: new Date().toISOString()
           };
           setDoc(docRef, initialData)
             .then(() => {
               setActivities(DEFAULT_INITIAL_ACTIVITIES);
+              setSavedVenues(DEFAULT_SAVED_VENUES);
               setSyncStatus('synced');
             })
             .catch(() => setSyncStatus('local'));
@@ -663,14 +646,24 @@ export default function App() {
         if (localData) {
           try {
             const parsed = JSON.parse(localData);
-            setActivities(parsed.activities || DEFAULT_INITIAL_ACTIVITIES);
+            const loadedActs = parsed.activities || DEFAULT_INITIAL_ACTIVITIES;
+            setActivities(loadedActs);
             setTags(parsed.tags || DEFAULT_TAGS);
             setStemUnits(parsed.stemUnits || DEFAULT_STEM_UNITS);
+            if (Array.isArray(parsed.savedVenues)) {
+              setSavedVenues(parsed.savedVenues);
+            } else {
+              const venueSet = new Set();
+              loadedActs.forEach(a => parseVenues(a.venue).forEach(v => venueSet.add(v)));
+              setSavedVenues(Array.from(venueSet));
+            }
           } catch (e) {
             setActivities(DEFAULT_INITIAL_ACTIVITIES);
+            setSavedVenues(DEFAULT_SAVED_VENUES);
           }
         } else {
           setActivities(DEFAULT_INITIAL_ACTIVITIES);
+          setSavedVenues(DEFAULT_SAVED_VENUES);
         }
       }
     );
@@ -678,14 +671,12 @@ export default function App() {
     return () => unsubscribe();
   }, [isReadOnly]);
 
-  // Effect 3: Local Storage Auto-backup
   useEffect(() => {
     if (activities.length > 0) {
-      localStorage.setItem('ymsat_2027_schedule', JSON.stringify({ activities, tags, stemUnits }));
+      localStorage.setItem('ymsat_2027_schedule', JSON.stringify({ activities, tags, stemUnits, savedVenues }));
     }
-  }, [activities, tags, stemUnits]);
+  }, [activities, tags, stemUnits, savedVenues]);
 
-  // Hover Popover Timers
   const handleActivityMouseEnter = (e, act) => {
     if (draggingAct) return;
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
@@ -733,15 +724,21 @@ export default function App() {
     setHoverPopover(null);
   };
 
-  // Push updates to Firestore
-  const saveToCloud = async (newActivities, newTags = tags, newStemUnits = stemUnits, recordHistory = true) => {
+  const saveToCloud = async (
+    newActivities,
+    newTags = tagsRef.current,
+    newStemUnits = stemUnitsRef.current,
+    recordHistory = true,
+    newSavedVenues = savedVenuesRef.current
+  ) => {
     if (isReadOnly) return;
 
     if (recordHistory) {
       const snapshotToPush = dragSnapshotRef.current || {
         activities: [...activitiesRef.current],
         tags: [...tagsRef.current],
-        stemUnits: [...stemUnitsRef.current]
+        stemUnits: [...stemUnitsRef.current],
+        savedVenues: [...savedVenuesRef.current]
       };
       setUndoStack(prev => [...prev.slice(-9), snapshotToPush]);
       setRedoStack([]);
@@ -751,6 +748,7 @@ export default function App() {
     setActivities(newActivities);
     setTags(newTags);
     setStemUnits(newStemUnits);
+    setSavedVenues(newSavedVenues);
 
     try {
       const docRef = doc(db, "schedules", FIREBASE_DOC_PATH);
@@ -758,6 +756,7 @@ export default function App() {
         activities: newActivities,
         tags: newTags,
         stemUnits: newStemUnits,
+        savedVenues: newSavedVenues,
         updatedAt: new Date().toISOString()
       }, { merge: true });
       setSyncStatus('synced');
@@ -767,7 +766,6 @@ export default function App() {
     }
   };
 
-  // Copy Activity Handler
   const handleCopyActivity = (actToCopy) => {
     if (isReadOnly) return;
     const newAct = {
@@ -778,7 +776,6 @@ export default function App() {
     saveToCloud([...activitiesRef.current, newAct]);
   };
 
-  // Undo Handler
   const handleUndo = () => {
     if (undoStack.length === 0 || isReadOnly) return;
 
@@ -788,16 +785,22 @@ export default function App() {
     const currentState = {
       activities: [...activitiesRef.current],
       tags: [...tagsRef.current],
-      stemUnits: [...stemUnitsRef.current]
+      stemUnits: [...stemUnitsRef.current],
+      savedVenues: [...savedVenuesRef.current]
     };
 
     setRedoStack(prev => [...prev.slice(-9), currentState]);
     setUndoStack(newUndoStack);
 
-    saveToCloud(previousState.activities, previousState.tags, previousState.stemUnits, false);
+    saveToCloud(
+      previousState.activities,
+      previousState.tags,
+      previousState.stemUnits,
+      false,
+      previousState.savedVenues || savedVenuesRef.current
+    );
   };
 
-  // Redo Handler
   const handleRedo = () => {
     if (redoStack.length === 0 || isReadOnly) return;
 
@@ -807,16 +810,22 @@ export default function App() {
     const currentState = {
       activities: [...activitiesRef.current],
       tags: [...tagsRef.current],
-      stemUnits: [...stemUnitsRef.current]
+      stemUnits: [...stemUnitsRef.current],
+      savedVenues: [...savedVenuesRef.current]
     };
 
     setUndoStack(prev => [...prev.slice(-9), currentState]);
     setRedoStack(newRedoStack);
 
-    saveToCloud(nextState.activities, nextState.tags, nextState.stemUnits, false);
+    saveToCloud(
+      nextState.activities,
+      nextState.tags,
+      nextState.stemUnits,
+      false,
+      nextState.savedVenues || savedVenuesRef.current
+    );
   };
 
-  // Keyboard Shortcuts Listener
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (isReadOnly) return;
@@ -840,7 +849,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [undoStack, redoStack, isReadOnly]);
 
-  // Global Mouse Event Listener for Drag & Resize
   useEffect(() => {
     if (!draggingAct || isReadOnly) return;
 
@@ -893,7 +901,6 @@ export default function App() {
     };
   }, [draggingAct, isReadOnly]);
 
-  // Tag Management Handlers
   const startCreateTag = () => {
     setEditingTagId(null);
     setTagNameInput('');
@@ -963,7 +970,6 @@ export default function App() {
     });
   };
 
-  // Drag-and-Drop Tag Reordering Handlers
   const handleTagDragStart = (e, index) => {
     setDraggedTagIndex(index);
     e.dataTransfer.effectAllowed = 'move';
@@ -993,7 +999,6 @@ export default function App() {
     saveToCloud(activities, updatedTags);
   };
 
-  // STEM Unit Reordering Handlers
   const handleMoveStemUnit = (fromIdx, toIdx) => {
     if (toIdx < 0 || toIdx >= stemUnits.length) return;
     const updated = [...stemUnits];
@@ -1031,6 +1036,73 @@ export default function App() {
     saveToCloud(activities, tags, updated);
   };
 
+  // Multi-venue helper functions
+  const addVenueChipsFromString = (rawText) => {
+    const candidates = rawText
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => s.length > 0);
+
+    if (candidates.length === 0) return;
+
+    setFormVenues(prev => {
+      const next = [...prev];
+      candidates.forEach(cand => {
+        if (!next.some(v => v.toLowerCase() === cand.toLowerCase())) {
+          next.push(cand);
+        }
+      });
+      return next;
+    });
+    setVenueInputText('');
+  };
+
+  const handleVenueInputChange = (e) => {
+    const val = e.target.value;
+    if (val.includes(',')) {
+      const parts = val.split(',');
+      const remaining = parts.pop();
+      const completed = parts.join(',');
+      addVenueChipsFromString(completed);
+      setVenueInputText(remaining);
+    } else {
+      setVenueInputText(val);
+    }
+    setIsVenueDropdownOpen(true);
+  };
+
+  const handleVenueInputKeyDown = (e) => {
+    if (e.key === 'Enter' && venueInputText.trim()) {
+      e.preventDefault();
+      addVenueChipsFromString(venueInputText);
+    } else if (e.key === 'Backspace' && venueInputText === '' && formVenues.length > 0) {
+      setFormVenues(prev => prev.slice(0, -1));
+    } else if (e.key === 'Escape') {
+      setIsVenueDropdownOpen(false);
+    }
+  };
+
+  const handleSelectVenueFromDropdown = (venueName) => {
+    setFormVenues(prev => {
+      if (prev.some(v => v.toLowerCase() === venueName.toLowerCase())) return prev;
+      return [...prev, venueName];
+    });
+    setVenueInputText('');
+    setIsVenueDropdownOpen(false);
+  };
+
+  const handleRemoveVenueChip = (venueToRemove) => {
+    setFormVenues(prev => prev.filter(v => v !== venueToRemove));
+  };
+
+  const handleDeleteSavedVenue = (e, venueToDelete) => {
+    e.stopPropagation();
+    const updatedSavedVenues = savedVenues.filter(
+      v => v.toLowerCase() !== venueToDelete.toLowerCase()
+    );
+    saveToCloud(activities, tags, stemUnits, true, updatedSavedVenues);
+  };
+
   const openAddActivityModal = (defaultDate = '2027-01-21', defaultStart = '08:00') => {
     setEditingActivity(null);
     setFormTitle('');
@@ -1038,7 +1110,9 @@ export default function App() {
     setFormStartTime(defaultStart);
     const endMins = Math.min(timeToMins(defaultStart) + 60, currentEndMins);
     setFormEndTime(minsToTime(endMins));
-    setFormVenue('');
+    setFormVenues([]);
+    setVenueInputText('');
+    setIsVenueDropdownOpen(false);
     setFormDescription('');
     setFormTags([]);
     setFormStemUnits([]);
@@ -1052,7 +1126,9 @@ export default function App() {
     setFormDate(act.date);
     setFormStartTime(act.startTime);
     setFormEndTime(act.endTime);
-    setFormVenue(act.venue || '');
+    setFormVenues(parseVenues(act.venue));
+    setVenueInputText('');
+    setIsVenueDropdownOpen(false);
     setFormDescription(act.description || '');
     setFormTags(act.tags || []);
     setFormStemUnits(act.stemUnits || []);
@@ -1072,13 +1148,35 @@ export default function App() {
       return;
     }
 
+    // Merge committed chips + any trailing text typed into the venue field
+    const finalVenues = [...formVenues];
+    if (venueInputText.trim()) {
+      venueInputText
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s.length > 0)
+        .forEach(v => {
+          if (!finalVenues.some(existing => existing.toLowerCase() === v.toLowerCase())) {
+            finalVenues.push(v);
+          }
+        });
+    }
+
+    // Persist new venues to savedVenues list
+    const updatedSavedVenues = [...savedVenues];
+    finalVenues.forEach(v => {
+      if (!updatedSavedVenues.some(existing => existing.toLowerCase() === v.toLowerCase())) {
+        updatedSavedVenues.push(v);
+      }
+    });
+
     const newAct = {
       id: editingActivity ? editingActivity.id : `act-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       title: formTitle.trim(),
       date: formDate,
       startTime: formStartTime,
       endTime: formEndTime,
-      venue: formVenue.trim(),
+      venue: finalVenues.join(', '),
       description: formDescription.trim(),
       tags: formTags,
       stemUnits: formStemUnits,
@@ -1092,7 +1190,7 @@ export default function App() {
       updatedList = [...activities, newAct];
     }
 
-    saveToCloud(updatedList);
+    saveToCloud(updatedList, tags, stemUnits, true, updatedSavedVenues);
     setIsActivityModalOpen(false);
   };
 
@@ -1145,7 +1243,8 @@ export default function App() {
     dragSnapshotRef.current = {
       activities: [...activitiesRef.current],
       tags: [...tagsRef.current],
-      stemUnits: [...stemUnitsRef.current]
+      stemUnits: [...stemUnitsRef.current],
+      savedVenues: [...savedVenuesRef.current]
     };
 
     const columnEl = e.currentTarget.closest('[data-day-column="true"]');
@@ -1168,7 +1267,6 @@ export default function App() {
     });
   };
 
-  // Filtered Activities incorporating Search, Tag Filters, and STEM Unit Filters
   const filteredActivities = useMemo(() => {
     return activities.filter(act => {
       const query = searchQuery.toLowerCase();
@@ -1203,11 +1301,19 @@ export default function App() {
     return { tagConflicts, venueConflicts, total: tagConflicts + venueConflicts };
   }, [conflictMap]);
 
-  const existingVenues = useMemo(() => {
-    const set = new Set();
-    activities.forEach(a => { if (a.venue) set.add(a.venue); });
-    return Array.from(set);
-  }, [activities]);
+  // Alphabetically sorted list of saved venues for the dropdown
+  const sortedSavedVenues = useMemo(() => {
+    return [...savedVenues].sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: 'base' })
+    );
+  }, [savedVenues]);
+
+  // Filtered alphabetical venues matching current input text
+  const filteredDropdownVenues = useMemo(() => {
+    const q = venueInputText.trim().toLowerCase();
+    if (!q) return sortedSavedVenues;
+    return sortedSavedVenues.filter(v => v.toLowerCase().includes(q));
+  }, [sortedSavedVenues, venueInputText]);
 
   const hourTicks = useMemo(() => {
     const ticks = [];
@@ -1354,8 +1460,8 @@ export default function App() {
             </div>
 
             {hoverPopover.act.venue && (
-              <div className="flex items-center space-x-2 text-rose-600 dark:text-rose-400 font-semibold break-words">
-                <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
+              <div className="flex items-start space-x-2 text-rose-600 dark:text-rose-400 font-semibold break-words">
+                <MapPin className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
                 <span className="break-words">{hoverPopover.act.venue}</span>
               </div>
             )}
@@ -1393,7 +1499,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Read-Only Mode Amber Alert Banner with Quick Start Guide Button */}
+      {/* Read-Only Mode Banner */}
       {readOnlyBanner && (
         <div className="bg-amber-500 text-slate-950 font-semibold px-4 py-2 flex flex-wrap items-center justify-between gap-2 shadow-md no-print text-xs sm:text-sm">
           <div className="flex items-center space-x-2">
@@ -1452,7 +1558,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center space-x-2">
-            {/* Admin Authentication Toggle Button */}
             {currentUser ? (
               <button
                 onClick={handleAdminLogout}
@@ -1689,7 +1794,7 @@ export default function App() {
               <span>Display Range</span>
             </button>
 
-            {/* Tag & STEM Unit Filter Menu */}
+            {/* Filter Menu */}
             <div className="relative" ref={filterMenuRef}>
               <button
                 onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
@@ -1728,7 +1833,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* STEM Unit Filter Section */}
                   <div>
                     <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-1.5 flex items-center justify-between">
                       <span>STEM Units In-Charge</span>
@@ -1770,7 +1874,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Grade & Custom Tags Filter Section */}
                   <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1 flex items-center justify-between">
                       <span>Grade / Event Tags</span>
@@ -1948,7 +2051,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Grid Viewport with Sticky Column & Row Boundaries */}
+        {/* Main Grid Viewport */}
         <div className={`rounded-xl border shadow-sm overflow-auto max-h-[75vh] ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
           <div
             style={{
@@ -1957,13 +2060,11 @@ export default function App() {
             }}
             className="transition-all duration-150"
           >
-
-            {/* Frozen Top Row (Date Headers) */}
+            {/* Header Row */}
             <div
               style={{ display: 'grid', gridTemplateColumns: gridColumnsTemplate }}
               className={`sticky top-0 z-20 border-b text-center text-xs font-semibold ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}
             >
-              {/* Frozen Top-Left Corner Cell */}
               <div className={`p-3 flex items-center justify-center border-r border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-400 sticky left-0 top-0 z-30 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
                 Time
               </div>
@@ -2050,7 +2151,7 @@ export default function App() {
               className="relative select-none transition-all duration-150"
             >
 
-              {/* Frozen 1st Column (Time Column) */}
+              {/* Time Column */}
               <div className={`border-r border-slate-200 dark:border-slate-800 relative font-mono text-[11px] text-slate-400 sticky left-0 z-10 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
                 {hourTicks.map((mins) => {
                   const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
@@ -2106,7 +2207,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* Activity Event Cards */}
+                    {/* Main Calendar Activity Event Cards (No scrollbars in main view) */}
                     {layoutedActivities.map((act) => {
                       const startMins = timeToMins(act.startTime);
                       const endMins = timeToMins(act.endTime);
@@ -2310,11 +2411,10 @@ export default function App() {
         </div>
       </main>
 
-
       {/* MODAL 1: Add/Edit Activity Modal */}
       {isActivityModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className={`w-full max-w-lg rounded-2xl border shadow-2xl p-6 transition-all ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+          <div className={`w-full max-w-lg rounded-2xl border shadow-2xl p-6 transition-all max-h-[92vh] overflow-y-auto ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
               <h2 className="text-lg font-bold flex items-center space-x-2">
                 <Calendar className="w-5 h-5 text-blue-600" />
@@ -2338,7 +2438,6 @@ export default function App() {
                 />
               </div>
 
-              {/* STEM Unit Multi-Select Section */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -2425,25 +2524,123 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Venue / Location</label>
-                  <div className="relative">
-                    <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                {/* Multi-Venue Input with Alphabetical Custom Dropdown & Inline Delete */}
+                <div ref={venueDropdownRef} className="relative">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      Venue(s) / Location
+                    </label>
+                    <span className="text-[10px] text-slate-400">Use comma to add multiple</span>
+                  </div>
+
+                  <div
+                    onClick={() => setIsVenueDropdownOpen(true)}
+                    className={`w-full min-h-[38px] px-2.5 py-1.5 text-sm rounded-lg border focus-within:ring-2 focus-within:ring-blue-500 flex flex-wrap items-center gap-1.5 cursor-text ${
+                      darkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-300'
+                    }`}
+                  >
+                    <MapPin className="w-4 h-4 text-slate-400 flex-shrink-0" />
+
+                    {formVenues.map(v => (
+                      <span
+                        key={v}
+                        className="inline-flex items-center gap-1 bg-rose-100 text-rose-900 dark:bg-rose-950/80 dark:text-rose-200 border border-rose-300 dark:border-rose-800 px-2 py-0.5 rounded-md text-xs font-semibold"
+                      >
+                        <span className="break-all">{v}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveVenueChip(v);
+                          }}
+                          className="text-rose-600 dark:text-rose-300 hover:text-rose-950 dark:hover:text-white rounded-full"
+                          title={`Remove ${v}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+
                     <input
                       type="text"
-                      placeholder="e.g. AVR Room 1, Main Field"
-                      list="venue-suggestions"
-                      value={formVenue}
-                      onChange={(e) => setFormVenue(e.target.value)}
-                      className={`w-full pl-9 pr-3 py-2 text-sm rounded-lg border focus:ring-2 focus:ring-blue-500 focus:outline-none ${darkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-300'}`}
+                      placeholder={formVenues.length === 0 ? "e.g. AVR Room 1, Main Field" : "Add another..."}
+                      value={venueInputText}
+                      onFocus={() => setIsVenueDropdownOpen(true)}
+                      onChange={handleVenueInputChange}
+                      onKeyDown={handleVenueInputKeyDown}
+                      className="flex-1 min-w-[90px] bg-transparent text-xs sm:text-sm focus:outline-none"
                     />
-                    <datalist id="venue-suggestions">
-                      {existingVenues.map(v => <option key={v} value={v} />)}
-                    </datalist>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsVenueDropdownOpen(prev => !prev);
+                      }}
+                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                      title="Toggle Saved Venues List"
+                    >
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isVenueDropdownOpen ? 'rotate-180' : ''}`} />
+                    </button>
                   </div>
+
+                  {/* Alphabetical Saved Venues Dropdown Menu */}
+                  {isVenueDropdownOpen && (
+                    <div
+                      className={`absolute left-0 right-0 mt-1 rounded-xl border shadow-xl z-50 max-h-44 overflow-y-auto py-1 ${
+                        darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                        <span>Saved Venues (A–Z)</span>
+                        <span>{filteredDropdownVenues.length}</span>
+                      </div>
+
+                      {filteredDropdownVenues.length === 0 ? (
+                        <div className="px-3 py-2 text-xs text-slate-400 italic">
+                          {venueInputText.trim()
+                            ? `Press comma (,) or Enter to add "${venueInputText.trim()}"`
+                            : 'No saved venues yet. Type a venue name to add.'}
+                        </div>
+                      ) : (
+                        filteredDropdownVenues.map(venueOption => {
+                          const isAlreadyAdded = formVenues.some(
+                            v => v.toLowerCase() === venueOption.toLowerCase()
+                          );
+                          return (
+                            <div
+                              key={venueOption}
+                              onClick={() => handleSelectVenueFromDropdown(venueOption)}
+                              className={`px-2.5 py-1.5 text-xs flex items-center justify-between cursor-pointer transition ${
+                                isAlreadyAdded
+                                  ? darkMode
+                                    ? 'bg-slate-800/70 text-emerald-400 font-semibold'
+                                    : 'bg-emerald-50 text-emerald-700 font-semibold'
+                                  : darkMode
+                                  ? 'hover:bg-slate-800 text-slate-200'
+                                  : 'hover:bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-1.5 truncate pr-2">
+                                {isAlreadyAdded && <Check className="w-3 h-3 text-emerald-500 flex-shrink-0" />}
+                                <span className="truncate">{venueOption}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteSavedVenue(e, venueOption)}
+                                className="p-1 rounded text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition flex-shrink-0"
+                                title={`Delete "${venueOption}" from saved venues list`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* Number of Pax Field */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Number of Pax (Attendees)</label>
                   <div className="relative">
@@ -2680,7 +2877,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* STEM Units Reordering Section */}
             <div className="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -2753,7 +2949,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 3: Full-Screen Single Day View Modal (Internal Scrollbars Preserved Here) */}
+      {/* MODAL 3: Full-Screen Single Day View Modal */}
       {expandedDay && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 print-modal-container">
           <div className={`w-full h-full max-w-none rounded-2xl border shadow-2xl flex flex-col p-4 sm:p-6 overflow-hidden ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
@@ -2894,13 +3090,14 @@ export default function App() {
 
                     if (endMins <= currentStartMins || startMins >= currentEndMins) return null;
 
+                    const durationMins = endMins - startMins;
                     const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
                     const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
 
                     const multiBg = getMultiTagBackground(act.tags, tags);
                     const isBeingDragged = draggingAct?.actId === act.id;
 
-                    let cardClasses = "absolute rounded-lg p-3 border border-slate-300 shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none overflow-auto max-h-full break-words whitespace-normal ";
+                    let cardClasses = "absolute rounded-lg p-2.5 sm:p-3 border border-slate-300 shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none overflow-y-auto overflow-x-hidden max-h-full break-words whitespace-normal ";
                     if (!isReadOnly && !batchMode) {
                       cardClasses += "cursor-grab active:cursor-grabbing ";
                     }
@@ -2921,15 +3118,19 @@ export default function App() {
                         onMouseDown={(e) => handleMouseDown(e, act, false)}
                         className={cardClasses}
                       >
-                        <div onMouseDown={(e) => e.stopPropagation()} className="overflow-auto w-full">
-                          {act.stemUnits && act.stemUnits.length > 0 && (
-                            <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[10px] px-2 py-1 uppercase tracking-wider text-center break-words border-b border-amber-400/30 rounded-t-md mb-1.5 shadow-xs">
+                        <div onMouseDown={(e) => e.stopPropagation()} className="overflow-auto w-full flex-1 min-h-0">
+                          {/* Suppress STEM header badge on short duration (<= 45 mins) to prioritize title */}
+                          {act.stemUnits && act.stemUnits.length > 0 && durationMins > 45 && (
+                            <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[10px] px-2 py-0.5 uppercase tracking-wider text-center break-words border-b border-amber-400/30 rounded-t-md mb-1 shadow-xs">
                               {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
                             </div>
                           )}
 
+                          {/* Activity Title (Top Priority) */}
                           <div className="flex items-start justify-between gap-1">
-                            <div className="font-bold text-sm sm:text-base leading-snug break-words">{act.title}</div>
+                            <div className="font-bold text-xs sm:text-sm leading-snug break-words text-slate-900 dark:text-slate-900">
+                              {act.title}
+                            </div>
 
                             {!isReadOnly && !batchMode && (
                               <div className="opacity-0 group-hover/daycard:opacity-100 flex items-center space-x-1 bg-slate-900/80 text-white rounded p-1 transition no-print z-20 flex-shrink-0">
@@ -2958,26 +3159,26 @@ export default function App() {
                             )}
                           </div>
 
-                          <div className="text-xs font-mono font-medium opacity-90 mt-1 flex items-center space-x-1">
-                            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                          <div className="text-[11px] sm:text-xs font-mono font-medium opacity-90 mt-0.5 flex items-center space-x-1">
+                            <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
                             <span className="break-words">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
                           </div>
 
-                          {act.venue && (
+                          {act.venue && durationMins > 45 && (
                             <div className="text-xs font-semibold flex items-center space-x-1 mt-1 text-rose-800 break-words">
                               <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
                               <span className="break-words">{act.venue}</span>
                             </div>
                           )}
 
-                          {act.pax && (
+                          {act.pax && durationMins > 45 && (
                             <div className="text-xs font-semibold flex items-center space-x-1 mt-1 text-indigo-900 dark:text-indigo-200">
                               <Users className="w-3.5 h-3.5 flex-shrink-0 text-indigo-600" />
                               <span>{act.pax} Pax</span>
                             </div>
                           )}
 
-                          {act.description && (
+                          {act.description && durationMins > 60 && (
                             <div
                               onMouseDown={(e) => e.stopPropagation()}
                               className="text-xs mt-1.5 opacity-90 max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap break-words select-text cursor-text border-t border-black/10 dark:border-white/10 pt-1"
@@ -2987,15 +3188,18 @@ export default function App() {
                           )}
                         </div>
 
-                        <div onMouseDown={(e) => e.stopPropagation()} className="w-full mt-2">
-                          <div className="flex flex-wrap gap-1">
-                            {act.tags.map(t => (
-                              <span key={t} className="bg-white/90 text-slate-900 text-[10px] px-2 py-0.5 rounded-md font-bold border border-slate-300 shadow-xs break-words">
-                                {t}
-                              </span>
-                            ))}
+                        {/* Prioritize Activity Title over Tag pills on short allotment (duration <= 45 mins) */}
+                        {act.tags && act.tags.length > 0 && durationMins > 45 && (
+                          <div onMouseDown={(e) => e.stopPropagation()} className="w-full mt-1.5 flex-shrink-0">
+                            <div className="flex flex-wrap gap-1">
+                              {act.tags.map(t => (
+                                <span key={t} className="bg-white/90 text-slate-900 text-[10px] px-2 py-0.5 rounded-md font-bold border border-slate-300 shadow-xs break-words">
+                                  {t}
+                                </span>
+                              ))}
+                            </div>
                           </div>
-                        </div>
+                        )}
 
                         {!isReadOnly && !batchMode && (
                           <div
@@ -3029,7 +3233,6 @@ export default function App() {
             </div>
 
             <div className="space-y-5 mt-4">
-              {/* Real-time Indicator Banner */}
               <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-xl p-3 flex items-start space-x-3 text-xs text-indigo-700 dark:text-indigo-300">
                 <Zap className="w-5 h-5 text-indigo-500 flex-shrink-0 mt-0.5 animate-pulse" />
                 <div className="space-y-0.5">
@@ -3040,7 +3243,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Option 1: Direct Read-Only URL */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center space-x-1.5">
                   <ExternalLink className="w-3.5 h-3.5 text-blue-500" />
@@ -3063,7 +3265,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Option 2: Embed Code Snippet */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center space-x-1.5">
                   <Code className="w-3.5 h-3.5 text-indigo-500" />
@@ -3103,7 +3304,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 5: Quick Start Guide Modal (View-Only Link) */}
+      {/* MODAL 5: Quick Start Guide Modal */}
       {isQuickStartOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border shadow-2xl p-6 transition-all ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
@@ -3122,7 +3323,6 @@ export default function App() {
                 Welcome! This live schedule keeps you up to date in real time. Whenever the event organizers make a change, your screen updates automatically—no page refreshes or logins required!
               </p>
 
-              {/* 1. Quick Navigation & Controls */}
               <div>
                 <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">1. Quick Navigation & Controls</h3>
                 <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -3143,17 +3343,17 @@ export default function App() {
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Filter Menu</td>
                         <td className="p-2.5">Click <strong>Filter</strong> → Check your grade, custom tags, or STEM Units.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Shows only events matching selected grade tags or STEM units in-charge (e.g. <em>Grade 7</em>, <em>SYP (Bio)</em>, <em>CHEM</em>, <em>PHYS</em>).</td>
+                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Shows only events matching selected grade tags or STEM units in-charge.</td>
                       </tr>
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Grid Sliders</td>
                         <td className="p-2.5">Move the <strong>W</strong> (Width) or <strong>H</strong> (Height) sliders.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Zooms in or stretches the calendar for easier viewing on mobile or laptops.</td>
+                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Zooms in or stretches the calendar for easier viewing.</td>
                       </tr>
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Single Day View</td>
                         <td className="p-2.5">Click <strong>Full</strong> on any day header.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Opens a full-screen, detailed view of that day's complete timeline.</td>
+                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Opens a full-screen detailed view of that day's complete timeline.</td>
                       </tr>
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Theme Toggle</td>
@@ -3165,7 +3365,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 2. Reading Activity Cards */}
               <div>
                 <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">2. Reading Activity Cards</h3>
                 <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
@@ -3175,13 +3374,12 @@ export default function App() {
                 </ul>
               </div>
 
-              {/* 3. Printing Your Schedule */}
               <div>
                 <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">3. Printing Your Schedule</h3>
                 <p className="font-semibold text-xs text-slate-500 dark:text-slate-400 mb-1">Need a hard copy or a PDF save for your phone?</p>
                 <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
                   <li>Click <strong>Print Schedule</strong> in the top navigation bar.</li>
-                  <li>Your browser will automatically format a clean, landscape print view with all web buttons and clutter hidden.</li>
+                  <li>Your browser will automatically format a clean, landscape print view with all web buttons hidden.</li>
                   <li>Choose <strong>Save as PDF</strong> or send directly to your local printer.</li>
                 </ol>
               </div>
@@ -3200,7 +3398,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 6: Settings & JSON Backup Import/Export Modal */}
+      {/* MODAL 6: Settings & Data Management Modal */}
       {isSettingsOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-md rounded-2xl border shadow-2xl p-6 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
@@ -3220,7 +3418,7 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => {
-                      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({ activities, tags, stemUnits }, null, 2));
+                      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({ activities, tags, stemUnits, savedVenues }, null, 2));
                       const downloadAnchor = document.createElement('a');
                       downloadAnchor.setAttribute("href", dataStr);
                       downloadAnchor.setAttribute("download", `ymsat_2027_schedule_backup.json`);
@@ -3249,7 +3447,13 @@ export default function App() {
                             try {
                               const parsed = JSON.parse(event.target.result);
                               if (Array.isArray(parsed.activities)) {
-                                saveToCloud(parsed.activities, parsed.tags || tags, parsed.stemUnits || stemUnits);
+                                saveToCloud(
+                                  parsed.activities,
+                                  parsed.tags || tags,
+                                  parsed.stemUnits || stemUnits,
+                                  true,
+                                  Array.isArray(parsed.savedVenues) ? parsed.savedVenues : savedVenues
+                                );
                                 setIsSettingsOpen(false);
                                 alert("Schedule backup successfully imported!");
                               }
@@ -3272,7 +3476,7 @@ export default function App() {
                       title: "Reset Schedule Data",
                       message: "Are you sure you want to restore default Opening Program activity, tags, and STEM units?",
                       onConfirm: () => {
-                        saveToCloud(DEFAULT_INITIAL_ACTIVITIES, DEFAULT_TAGS, DEFAULT_STEM_UNITS);
+                        saveToCloud(DEFAULT_INITIAL_ACTIVITIES, DEFAULT_TAGS, DEFAULT_STEM_UNITS, true, DEFAULT_SAVED_VENUES);
                         setIsSettingsOpen(false);
                         setConfirmDialog(null);
                       }
@@ -3288,7 +3492,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 7: Custom Confirmation Dialog */}
+      {/* MODAL 7: Confirmation Dialog */}
       {confirmDialog && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-sm rounded-2xl border shadow-2xl p-5 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
