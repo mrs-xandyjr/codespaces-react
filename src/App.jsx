@@ -395,7 +395,7 @@ export default function App() {
   const [isRangeSettingsOpen, setIsRangeSettingsOpen] = useState(false);
 
   const [gridWidthScale, setGridWidthScale] = useState(200);
-  const [gridHeightScale, setGridHeightScale] = useState(200);
+  const [gridHeightScale, setGridHeightScale] = useState(100);
 
   const [hoverPopover, setHoverPopover] = useState(null);
   const hoverTimerRef = useRef(null);
@@ -1713,11 +1713,11 @@ export default function App() {
                 />
               </div>
 
-              {(gridWidthScale !== 200 || gridHeightScale !== 200) && (
+              {(gridWidthScale !== 200 || gridHeightScale !== 100) && (
                 <button
-                  onClick={() => { setGridWidthScale(200); setGridHeightScale(200); }}
+                  onClick={() => { setGridWidthScale(200); setGridHeightScale(100); }}
                   className="text-[10px] text-blue-500 hover:underline font-bold pl-1"
-                  title="Reset Grid Dimensions to Default (200% W, 200% H)"
+                  title="Reset Grid Dimensions to Default (200% W, 100% H)"
                 >
                   Reset
                 </button>
@@ -2065,7 +2065,7 @@ export default function App() {
               style={{ display: 'grid', gridTemplateColumns: gridColumnsTemplate }}
               className={`sticky top-0 z-20 border-b text-center text-xs font-semibold ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}
             >
-              <div className={`p-3 flex items-center justify-center border-r border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-400 sticky left-0 top-0 z-30 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
+              <div className={`p-3 flex items-center justify-center border-r-[3px] border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-400 sticky left-0 top-0 z-30 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
                 Time
               </div>
               {displayedDates.map((d) => {
@@ -2075,7 +2075,7 @@ export default function App() {
 
                 if (isMinimized) {
                   return (
-                    <div key={d.id} className="p-2 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between bg-slate-200/50 dark:bg-slate-950/80">
+                    <div key={d.id} className="p-2 border-r-[3px] border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between bg-slate-200/50 dark:bg-slate-950/80">
                       <div className="font-bold text-slate-700 dark:text-slate-300 text-[10px] truncate w-full text-center" title={`${d.label} (${d.dayName})`}>
                         {d.label.split(',')[0]}
                       </div>
@@ -2094,7 +2094,7 @@ export default function App() {
                 }
 
                 return (
-                  <div key={d.id} className="p-2.5 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between group">
+                  <div key={d.id} className="p-2.5 border-r-[3px] border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between group">
                     <div>
                       <div className="font-bold text-slate-900 dark:text-slate-100">{d.label}</div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">{d.dayName}</div>
@@ -2152,7 +2152,7 @@ export default function App() {
             >
 
               {/* Time Column */}
-              <div className={`border-r border-slate-200 dark:border-slate-800 relative font-mono text-[11px] text-slate-400 sticky left-0 z-10 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
+              <div className={`border-r-[3px] border-slate-200 dark:border-slate-800 relative font-mono text-[11px] text-slate-400 sticky left-0 z-10 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
                 {hourTicks.map((mins) => {
                   const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
                   return (
@@ -2178,7 +2178,7 @@ export default function App() {
                     key={d.id}
                     data-day-column="true"
                     data-day-id={d.id}
-                    className={`relative border-r border-slate-200 dark:border-slate-800 h-full group/col ${
+                    className={`relative border-r-[3px] border-slate-200 dark:border-slate-800 h-full group/col ${
                       minimizedDayIds.includes(d.id) ? 'bg-slate-100/50 dark:bg-slate-950/40' : ''
                     }`}
                   >
