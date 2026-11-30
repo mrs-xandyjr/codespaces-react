@@ -6,7 +6,7 @@ import {
   Calendar, Clock, MapPin, Plus, Trash2, Edit3, Share2, Download, Upload,
   Sun, Moon, Search, Filter, CheckSquare, Square, X, AlertTriangle, Maximize2, Minimize2, RotateCcw,
   Eye, Copy, RefreshCw, Tag, Info, Check, ShieldAlert, Zap, Layers, Sparkles, Palette,
-  ChevronDown, ChevronLeft, ChevronRight, Sliders, Undo2, Redo2, Printer, GripVertical, Columns, Code, ExternalLink, BookOpen, Users
+  ChevronDown, ChevronLeft, ChevronRight, Sliders, Undo2, Redo2, Printer, GripVertical, Columns, Code, ExternalLink, BookOpen, Users, List
 } from 'lucide-react';
 
 // Firebase credentials for Cloud Synchronization
@@ -462,6 +462,34 @@ export default function App() {
   const [isQuickStartOpen, setIsQuickStartOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState('');
 
+  // Mobile View-Only States (strictly isolated to < 768px && isReadOnly)
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
+  const [mobileSelectedDay, setMobileSelectedDay] = useState('2027-01-21');
+  const [mobileViewMode, setMobileViewMode] = useState('agenda'); // 'agenda' | 'timeline'
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobileSelectedActivity, setMobileSelectedActivity] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const handleChange = (e) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
+
+  const isMobileReadOnly = isMobileViewport && isReadOnly;
+
+  // Automatically pick the first day that has activities on mobile if current day is empty
+  useEffect(() => {
+    if (activities.length > 0 && !activities.some(a => a.date === mobileSelectedDay)) {
+      const firstActive = EVENT_DATES.find(d => activities.some(a => a.date === d.id));
+      if (firstActive) setMobileSelectedDay(firstActive.id);
+    }
+  }, [activities, mobileSelectedDay]);
+
   const [darkMode, setDarkMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTagFilters, setSelectedTagFilters] = useState([]);
@@ -678,7 +706,7 @@ export default function App() {
   }, [activities, tags, stemUnits, savedVenues]);
 
   const handleActivityMouseEnter = (e, act) => {
-    if (draggingAct) return;
+    if (draggingAct || isMobileReadOnly) return;
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     if (popoverLeaveTimerRef.current) clearTimeout(popoverLeaveTimerRef.current);
 
@@ -1287,6 +1315,16 @@ export default function App() {
     });
   }, [activities, searchQuery, selectedTagFilters, selectedStemFilters]);
 
+  const mobileDayActivities = useMemo(() => {
+    return filteredActivities
+      .filter(a => a.date === mobileSelectedDay)
+      .sort((a, b) => timeToMins(a.startTime) - timeToMins(b.startTime));
+  }, [filteredActivities, mobileSelectedDay]);
+
+  const activeMobileDayObj = useMemo(() => {
+    return EVENT_DATES.find(d => d.id === mobileSelectedDay) || EVENT_DATES[0];
+  }, [mobileSelectedDay]);
+
   const conflictMap = useMemo(() => {
     return detectConflicts(activities);
   }, [activities]);
@@ -1389,1027 +1427,1513 @@ export default function App() {
         }
       `}</style>
 
-      {/* Hover Activity Details Popover Card */}
-      {hoverPopover && (
-        <div
-          style={{ top: `${hoverPopover.y}px`, left: `${hoverPopover.x}px` }}
-          onMouseEnter={handlePopoverMouseEnter}
-          onMouseLeave={handlePopoverMouseLeave}
-          className={`fixed z-50 w-72 p-4 rounded-xl shadow-2xl border transition-opacity duration-200 pointer-events-auto no-print max-h-96 overflow-y-auto ${
-            darkMode ? 'bg-slate-900/95 border-slate-700 text-slate-100' : 'bg-white/95 border-slate-300 text-slate-800'
-          }`}
-        >
-          {hoverPopover.act.stemUnits && hoverPopover.act.stemUnits.length > 0 && (
-            <div className="w-full bg-slate-900 text-amber-300 font-black text-[10px] uppercase tracking-widest px-2.5 py-1 rounded-md text-center mb-2.5 shadow-sm border border-amber-400/30">
-              {hoverPopover.act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between text-xs font-bold text-blue-600 dark:text-blue-400 mb-1.5">
-            <div className="flex items-center space-x-1.5">
-              <Info className="w-4 h-4 flex-shrink-0" />
-              <span>Activity Overview</span>
-            </div>
-            {!isReadOnly && (
-              <div className="flex items-center space-x-1">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const actToCopy = hoverPopover.act;
-                    setHoverPopover(null);
-                    handleCopyActivity(actToCopy);
-                  }}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] px-2 py-0.5 rounded font-semibold transition flex items-center space-x-1 shadow-xs"
-                  title="Copy Activity"
-                >
-                  <Copy className="w-3 h-3" />
-                  <span>Copy</span>
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const actToEdit = hoverPopover.act;
-                    setHoverPopover(null);
-                    openEditActivityModal(actToEdit);
-                  }}
-                  className="bg-blue-600 hover:bg-blue-700 text-white text-[10px] px-2 py-0.5 rounded font-semibold transition flex items-center space-x-1 shadow-xs"
-                  title="Edit Activity Details"
-                >
-                  <Edit3 className="w-3 h-3" />
-                  <span>Edit</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <h4 className="font-bold text-sm leading-snug mb-2.5 text-slate-900 dark:text-slate-100 break-words whitespace-normal">
-            {hoverPopover.act.title}
-          </h4>
-
-          <div className="space-y-2 text-xs font-medium">
-            <div className="flex items-center space-x-2 text-slate-600 dark:text-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-              <span>
-                {EVENT_DATES.find(d => d.id === hoverPopover.act.date)?.label} ({EVENT_DATES.find(d => d.id === hoverPopover.act.date)?.dayName})
-              </span>
-            </div>
-
-            <div className="flex items-center space-x-2 text-slate-600 dark:text-slate-300 font-mono">
-              <Clock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-              <span>{format12H(hoverPopover.act.startTime)} – {format12H(hoverPopover.act.endTime)}</span>
-            </div>
-
-            {hoverPopover.act.venue && (
-              <div className="flex items-start space-x-2 text-rose-600 dark:text-rose-400 font-semibold break-words">
-                <MapPin className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-                <span className="break-words">{hoverPopover.act.venue}</span>
-              </div>
-            )}
-
-            {hoverPopover.act.pax && (
-              <div className="flex items-center space-x-2 text-indigo-600 dark:text-indigo-400 font-semibold">
-                <Users className="w-3.5 h-3.5 flex-shrink-0" />
-                <span>{hoverPopover.act.pax} Pax</span>
-              </div>
-            )}
-
-            {hoverPopover.act.description && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap break-words select-text">
-                {hoverPopover.act.description}
-              </div>
-            )}
-
-            {hoverPopover.act.tags && hoverPopover.act.tags.length > 0 && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-1">
-                {hoverPopover.act.tags.map(tName => {
-                  const tagObj = tags.find(t => t.name === tName);
-                  return (
-                    <span
-                      key={tName}
-                      style={{ backgroundColor: tagObj ? tagObj.color : '#cbd5e1' }}
-                      className="text-slate-900 text-[10px] px-2 py-0.5 rounded font-bold border border-slate-300/50 shadow-xs break-words"
-                    >
-                      {tName}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Read-Only Mode Banner */}
-      {readOnlyBanner && (
-        <div className="bg-amber-500 text-slate-950 font-semibold px-4 py-2 flex flex-wrap items-center justify-between gap-2 shadow-md no-print text-xs sm:text-sm">
-          <div className="flex items-center space-x-2">
-            <Eye className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse flex-shrink-0" />
-            <span>👁️ <strong>Read-Only Live View Mode</strong> — You are viewing a live schedule. All updates made by the admin sync here automatically in real time.</span>
-          </div>
-
-          <button
-            onClick={() => setIsQuickStartOpen(true)}
-            className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 shadow-sm ml-auto"
-            title="Open Quick Start Guide"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-amber-400" />
-            <span>Quick Start Guide</span>
-          </button>
-        </div>
-      )}
-
-      {/* Navigation Header */}
-      <header className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${darkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-slate-200'} px-4 py-3 shadow-sm no-print`}>
-        <div className="w-full flex flex-wrap items-center justify-between gap-3">
-
-          <div className="flex items-center space-x-3">
-            <div className="bg-gradient-to-tr from-blue-600 to-indigo-600 p-2 rounded-xl text-white shadow-md">
-              <Calendar className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight bg-gradient-to-r from-blue-600 to-indigo-500 bg-clip-text text-transparent">
-                YMSAT Schedule Planner
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {EVENT_DATES.find(d => d.id === startDateFilter)?.label} – {EVENT_DATES.find(d => d.id === endDateFilter)?.label} • {format12H(gridStartTime)} – {format12H(gridEndTime)}
-              </p>
-            </div>
-
-            <div className="ml-2">
-              {syncStatus === 'synced' && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-                  <span className="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  🟢 Live Cloud Sync Active
-                </span>
-              )}
-              {syncStatus === 'local' && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300">
-                  <span className="w-2 h-2 mr-1.5 rounded-full bg-amber-500"></span>
-                  🟡 Local Cache
-                </span>
-              )}
-              {syncStatus === 'connecting' && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300">
-                  <RefreshCw className="w-3 h-3 mr-1 animate-spin" />
-                  Syncing...
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            {currentUser ? (
-              <button
-                onClick={handleAdminLogout}
-                className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
-                title="Sign Out Admin Account"
-              >
-                Admin Logout
-              </button>
-            ) : (
-              <button
-                onClick={() => setIsLoginModalOpen(true)}
-                className="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
-                title="Admin Sign In"
-              >
-                Admin Login
-              </button>
-            )}
-
-            {!isReadOnly && (
-              <>
-                <div className="flex items-center space-x-1 border-r pr-2 border-slate-200 dark:border-slate-800">
-                  <button
-                    onClick={handleUndo}
-                    disabled={undoStack.length === 0}
-                    className={`p-2 rounded-lg border transition ${
-                      undoStack.length === 0
-                        ? 'opacity-40 cursor-not-allowed border-slate-200 dark:border-slate-800 text-slate-400'
-                        : darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
-                    }`}
-                    title="Undo Action (Ctrl+Z)"
-                  >
-                    <Undo2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={handleRedo}
-                    disabled={redoStack.length === 0}
-                    className={`p-2 rounded-lg border transition ${
-                      redoStack.length === 0
-                        ? 'opacity-40 cursor-not-allowed border-slate-200 dark:border-slate-800 text-slate-400'
-                        : darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
-                    }`}
-                    title="Redo Action (Ctrl+Y / Ctrl+Shift+Z)"
-                  >
-                    <Redo2 className="w-4 h-4" />
-                  </button>
+      {/* =====================================================================
+          MOBILE VIEW-ONLY INTERFACE (Rendered ONLY when isMobileReadOnly === true)
+         ===================================================================== */}
+      {isMobileReadOnly ? (
+        <div className="flex flex-col min-h-screen">
+          {/* Sticky Compact Mobile Header */}
+          <header className={`sticky top-0 z-30 border-b backdrop-blur-md px-3.5 py-2.5 shadow-xs no-print ${darkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'}`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center space-x-2.5 min-w-0">
+                <div className="bg-gradient-to-tr from-blue-600 to-indigo-600 p-1.5 rounded-lg text-white flex-shrink-0">
+                  <Calendar className="w-4 h-4" />
                 </div>
-
-                <button
-                  onClick={() => openAddActivityModal(startDateFilter)}
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shadow-sm transition flex items-center space-x-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Activity</span>
-                </button>
-              </>
-            )}
-
-            <button
-              onClick={handleTriggerPrint}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition flex items-center space-x-1.5 ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
-              title="Print Schedule Grid"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Print Schedule</span>
-            </button>
-
-            <button
-              onClick={() => setIsShareModalOpen(true)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition flex items-center space-x-1.5 ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
-              title="Generate Live Read-Only Share URL or Embed Snippet"
-            >
-              <Share2 className="w-4 h-4 text-indigo-500" />
-              <span>Share Link</span>
-            </button>
-
-            {!isReadOnly && (
-              <button
-                onClick={() => setIsSettingsOpen(true)}
-                className={`p-2 rounded-lg border transition ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700' : 'border-slate-300 bg-white hover:bg-slate-50'}`}
-                title="Settings & JSON Backup"
-              >
-                <Layers className="w-4 h-4" />
-              </button>
-            )}
-
-            <button
-              onClick={() => setDarkMode(!darkMode)}
-              className={`p-2 rounded-lg border transition ${darkMode ? 'border-slate-700 bg-slate-800 text-yellow-400' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
-              title="Toggle Theme"
-            >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Print Header */}
-      <div className="hidden print-header-banner p-4 border-b-2 border-slate-900 mb-4 text-slate-900">
-        <h1 className="text-2xl font-bold tracking-tight">YMSAT 2027 Schedule Planner</h1>
-        <p className="text-sm font-semibold text-slate-700 mt-0.5">
-          Date Range: {EVENT_DATES.find(d => d.id === startDateFilter)?.label} to {EVENT_DATES.find(d => d.id === endDateFilter)?.label} ({format12H(gridStartTime)} – {format12H(gridEndTime)})
-        </p>
-      </div>
-
-      {/* Main Content Area */}
-      <main className={`flex-1 w-full px-4 py-4 space-y-4 ${expandedDay ? 'no-print' : ''}`}>
-
-        {/* Toolbar Bar */}
-        <div className={`p-3.5 rounded-xl border shadow-sm flex flex-wrap items-center justify-between gap-3 no-print ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative w-44 sm:w-56">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search activity, venue, STEM unit..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500 transition ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-800'}`}
-              />
-              {searchQuery && (
-                <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Grid Scale Sliders */}
-            <div className="flex items-center space-x-3 text-xs font-semibold px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50">
-              <div className="flex items-center space-x-1.5" title="Scale Calendar Width (100% - 500%)">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">W: {gridWidthScale}%</span>
-                <input
-                  type="range"
-                  min="100"
-                  max="500"
-                  step="10"
-                  value={gridWidthScale}
-                  onChange={(e) => setGridWidthScale(Number(e.target.value))}
-                  className="w-16 sm:w-20 accent-blue-600 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg cursor-pointer"
-                />
+                <div className="min-w-0">
+                  <div className="flex items-center space-x-1.5">
+                    <h1 className="text-sm font-bold tracking-tight truncate">
+                      YMSAT 2027 Schedule
+                    </h1>
+                    <span
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                        syncStatus === 'synced' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                      }`}
+                      title={syncStatus === 'synced' ? 'Live Cloud Sync Active' : 'Local Cache'}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    Live View • Tap any event for details
+                  </p>
+                </div>
               </div>
 
-              <div className="flex items-center space-x-1.5" title="Scale Calendar Height (100% - 500%)">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">H: {gridHeightScale}%</span>
+              <div className="flex items-center space-x-1.5 flex-shrink-0">
+                <button
+                  onClick={() => setIsQuickStartOpen(true)}
+                  className={`p-2 rounded-lg border ${darkMode ? 'border-slate-700 bg-slate-800 text-amber-400' : 'border-slate-200 bg-slate-50 text-blue-600'}`}
+                  title="Quick Start Guide"
+                >
+                  <BookOpen className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setIsShareModalOpen(true)}
+                  className={`p-2 rounded-lg border ${darkMode ? 'border-slate-700 bg-slate-800 text-indigo-400' : 'border-slate-200 bg-slate-50 text-indigo-600'}`}
+                  title="Share Link"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setDarkMode(!darkMode)}
+                  className={`p-2 rounded-lg border ${darkMode ? 'border-slate-700 bg-slate-800 text-yellow-400' : 'border-slate-200 bg-slate-50 text-slate-600'}`}
+                  title="Toggle Theme"
+                >
+                  {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Search + Filter + Agenda/Timeline Switcher */}
+            <div className="mt-2.5 flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
-                  type="range"
-                  min="100"
-                  max="500"
-                  step="10"
-                  value={gridHeightScale}
-                  onChange={(e) => setGridHeightScale(Number(e.target.value))}
-                  className="w-16 sm:w-20 accent-blue-600 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg cursor-pointer"
+                  type="text"
+                  placeholder="Search events, venues, units..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className={`w-full pl-8 pr-7 py-1.5 text-base rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500 ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-800'}`}
                 />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              {(gridWidthScale !== 200 || gridHeightScale !== 100) && (
-                <button
-                  onClick={() => { setGridWidthScale(200); setGridHeightScale(100); }}
-                  className="text-[10px] text-blue-500 hover:underline font-bold pl-1"
-                  title="Reset Grid Dimensions to Default (200% W, 100% H)"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-
-            {/* Layout Controls */}
-            <div className="flex items-center space-x-1.5 border-l pl-2 border-slate-200 dark:border-slate-800">
               <button
-                onClick={() => {
-                  const allDisplayedFit = displayedDates.every(d => autoFitLaneDayIds.includes(d.id));
-                  if (allDisplayedFit) {
-                    setAutoFitLaneDayIds(prev => prev.filter(id => !displayedDates.some(d => d.id === id)));
-                  } else {
-                    setAutoFitLaneDayIds(prev => Array.from(new Set([...prev, ...displayedDates.map(d => d.id)])));
-                  }
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
-                  displayedDates.every(d => autoFitLaneDayIds.includes(d.id))
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-                title="Collapse empty grade lanes automatically for all days based on active tags"
-              >
-                <Columns className="w-3.5 h-3.5" />
-                <span>Auto-Fit All Lanes</span>
-              </button>
-
-              {emptyDayIds.length > 0 && (
-                <button
-                  onClick={() => {
-                    const allEmptyAlreadyMinimized = emptyDayIds.every(id => minimizedDayIds.includes(id));
-                    if (allEmptyAlreadyMinimized) {
-                      setMinimizedDayIds(prev => prev.filter(id => !emptyDayIds.includes(id)));
-                    } else {
-                      setMinimizedDayIds(prev => Array.from(new Set([...prev, ...emptyDayIds])));
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
-                    emptyDayIds.every(id => minimizedDayIds.includes(id))
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                  title="Minimize all days with 0 scheduled activities"
-                >
-                  <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Empty Days ({emptyDayIds.length})</span>
-                </button>
-              )}
-
-              {(minimizedDayIds.length > 0 || autoFitLaneDayIds.length > 0) && (
-                <button
-                  onClick={handleResetWidths}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition flex items-center space-x-1"
-                  title="Reset all day column widths and grade lanes back to full size"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Widths & Lanes</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setIsRangeSettingsOpen(!isRangeSettingsOpen)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center space-x-1.5 transition ${
-                isRangeSettingsOpen
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span>Display Range</span>
-            </button>
-
-            {/* Filter Menu */}
-            <div className="relative" ref={filterMenuRef}>
-              <button
-                onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center space-x-1.5 transition ${
-                  totalActiveFilterCount > 0
-                    ? 'bg-blue-500/10 border-blue-500 text-blue-600 dark:text-blue-400'
-                    : darkMode
-                    ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                onClick={() => setMobileFilterOpen(prev => !prev)}
+                className={`px-2.5 py-2 rounded-lg border text-xs font-semibold flex items-center space-x-1 flex-shrink-0 ${
+                  totalActiveFilterCount > 0 || mobileFilterOpen
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : darkMode ? 'border-slate-700 bg-slate-800 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
                 }`}
               >
                 <Filter className="w-3.5 h-3.5" />
                 <span>Filter</span>
                 {totalActiveFilterCount > 0 && (
-                  <span className="bg-blue-600 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+                  <span className="bg-white text-blue-600 text-[10px] px-1.5 rounded-full font-extrabold">
                     {totalActiveFilterCount}
                   </span>
                 )}
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isFilterMenuOpen ? 'rotate-180' : ''}`} />
               </button>
 
-              {isFilterMenuOpen && (
-                <div className={`absolute right-0 sm:left-0 sm:right-auto mt-2 w-64 rounded-xl border shadow-xl z-40 p-2.5 space-y-2.5 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
-                  <div className="flex items-center justify-between px-1 py-0.5 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    <span>Filter Options</span>
-                    {totalActiveFilterCount > 0 && (
-                      <button
-                        onClick={() => {
-                          setSelectedTagFilters([]);
-                          setSelectedStemFilters([]);
-                        }}
-                        className="text-blue-500 hover:underline capitalize text-[11px] font-medium"
-                      >
-                        Clear All
-                      </button>
-                    )}
-                  </div>
+              <div className={`flex rounded-lg border p-0.5 flex-shrink-0 ${darkMode ? 'border-slate-700 bg-slate-950' : 'border-slate-300 bg-slate-100'}`}>
+                <button
+                  onClick={() => setMobileViewMode('agenda')}
+                  className={`p-1.5 rounded-md ${mobileViewMode === 'agenda' ? 'bg-blue-600 text-white' : 'text-slate-500'}`}
+                  title="Agenda List View"
+                >
+                  <List className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => setMobileViewMode('timeline')}
+                  className={`p-1.5 rounded-md ${mobileViewMode === 'timeline' ? 'bg-blue-600 text-white' : 'text-slate-500'}`}
+                  title="Single-Day Timeline View"
+                >
+                  <Columns className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
 
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-1.5 flex items-center justify-between">
-                      <span>STEM Units In-Charge</span>
-                      {selectedStemFilters.length > 0 && (
-                        <button
-                          onClick={() => setSelectedStemFilters([])}
-                          className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-normal lowercase"
-                        >
-                          clear
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {stemUnits.map(unit => {
-                        const isSelected = selectedStemFilters.includes(unit);
-                        return (
-                          <button
-                            key={unit}
-                            onClick={() => {
-                              if (isSelected) {
-                                setSelectedStemFilters(selectedStemFilters.filter(u => u !== unit));
-                              } else {
-                                setSelectedStemFilters([...selectedStemFilters, unit]);
-                              }
-                            }}
-                            className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase border transition ${
-                              isSelected
-                                ? 'bg-slate-900 text-amber-300 border-slate-900 dark:bg-amber-400 dark:text-slate-950 dark:border-amber-400'
-                                : darkMode
-                                ? 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
-                                : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {isSelected && <Check className="w-2.5 h-2.5 inline mr-0.5" />}
-                            {unit}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+            {/* Collapsible Search & Filter Drawer */}
+            {mobileFilterOpen && (
+              <div className={`mt-2.5 p-3 rounded-xl border space-y-3 ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Filter Schedule</span>
+                  {totalActiveFilterCount > 0 && (
+                    <button
+                      onClick={() => { setSelectedTagFilters([]); setSelectedStemFilters([]); }}
+                      className="text-xs font-semibold text-blue-500"
+                    >
+                      Clear All ({totalActiveFilterCount})
+                    </button>
+                  )}
+                </div>
 
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1 flex items-center justify-between">
-                      <span>Grade / Event Tags</span>
-                      {selectedTagFilters.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-1.5">
+                    STEM Units In-Charge
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {stemUnits.map(unit => {
+                      const isSelected = selectedStemFilters.includes(unit);
+                      return (
                         <button
-                          onClick={() => setSelectedTagFilters([])}
-                          className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-normal lowercase"
+                          key={unit}
+                          onClick={() =>
+                            setSelectedStemFilters(prev =>
+                              isSelected ? prev.filter(u => u !== unit) : [...prev, unit]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase border ${
+                            isSelected
+                              ? 'bg-slate-900 text-amber-300 border-slate-900 dark:bg-amber-400 dark:text-slate-950'
+                              : darkMode ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-white border-slate-300 text-slate-700'
+                          }`}
                         >
-                          clear
+                          {unit}
                         </button>
-                      )}
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Grade / Event Tags
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                    {tags.map(tag => {
+                      const isSelected = selectedTagFilters.includes(tag.name);
+                      return (
+                        <button
+                          key={tag.id}
+                          onClick={() =>
+                            setSelectedTagFilters(prev =>
+                              isSelected ? prev.filter(t => t !== tag.name) : [...prev, tag.name]
+                            )
+                          }
+                          style={{ backgroundColor: isSelected ? tag.color : 'transparent', borderColor: tag.color }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border flex items-center space-x-1 ${
+                            isSelected ? 'text-slate-900' : darkMode ? 'text-slate-300' : 'text-slate-700'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3" />}
+                          <span>{tag.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Horizontal Swipeable Day Selector Pills */}
+            <div className="mt-2.5 -mx-3.5 px-3.5 overflow-x-auto flex items-center space-x-2 pb-1">
+              {EVENT_DATES.map(d => {
+                const count = filteredActivities.filter(a => a.date === d.id).length;
+                const isSelected = mobileSelectedDay === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    onClick={() => setMobileSelectedDay(d.id)}
+                    className={`flex-shrink-0 px-3 py-1.5 rounded-xl border text-left flex items-center space-x-2 ${
+                      isSelected
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : darkMode ? 'bg-slate-950 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-[10px] font-semibold uppercase opacity-80 leading-none">
+                        {d.dayName.slice(0, 3)}
+                      </div>
+                      <div className="text-xs font-bold mt-0.5 leading-tight">
+                        {d.label.replace(', 2027', '')}
+                      </div>
                     </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1 py-1">
-                      {tags.map(tag => {
-                        const isSelected = selectedTagFilters.includes(tag.name);
-                        return (
-                          <button
-                            key={tag.id}
-                            onClick={() => {
-                              if (isSelected) {
-                                setSelectedTagFilters(selectedTagFilters.filter(t => t !== tag.name));
-                              } else {
-                                setSelectedTagFilters([...selectedTagFilters, tag.name]);
-                              }
-                            }}
-                            className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs font-medium transition ${
-                              isSelected
-                                ? darkMode ? 'bg-slate-800 text-white font-semibold' : 'bg-slate-100 text-slate-900 font-semibold'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-center space-x-2 truncate">
-                              <span style={{ backgroundColor: tag.color }} className="w-3 h-3 rounded-full border border-slate-400/40 flex-shrink-0" />
-                              <span className="truncate">{tag.name}</span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : count > 0
+                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                          : 'bg-slate-200/70 text-slate-400 dark:bg-slate-800'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </header>
+
+          {/* Active Day Subheader */}
+          <div className="px-3.5 pt-3 pb-1 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold">{activeMobileDayObj.label}</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {activeMobileDayObj.dayName} • {mobileDayActivities.length} {mobileDayActivities.length === 1 ? 'activity' : 'activities'}
+              </p>
+            </div>
+            <div className="flex items-center space-x-1">
+              <button
+                onClick={() => {
+                  const idx = EVENT_DATES.findIndex(d => d.id === mobileSelectedDay);
+                  if (idx > 0) setMobileSelectedDay(EVENT_DATES[idx - 1].id);
+                }}
+                disabled={EVENT_DATES.findIndex(d => d.id === mobileSelectedDay) === 0}
+                className={`p-2 rounded-lg border disabled:opacity-30 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => {
+                  const idx = EVENT_DATES.findIndex(d => d.id === mobileSelectedDay);
+                  if (idx < EVENT_DATES.length - 1) setMobileSelectedDay(EVENT_DATES[idx + 1].id);
+                }}
+                disabled={EVENT_DATES.findIndex(d => d.id === mobileSelectedDay) === EVENT_DATES.length - 1}
+                className={`p-2 rounded-lg border disabled:opacity-30 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile Schedule Body */}
+          <main className="flex-1 px-3.5 py-2 pb-10">
+            {mobileDayActivities.length === 0 ? (
+              <div className={`mt-6 p-8 rounded-2xl border text-center space-y-2 ${darkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <Calendar className="w-8 h-8 mx-auto text-slate-400 opacity-60" />
+                <div className="text-sm font-bold">No activities scheduled</div>
+                <p className="text-xs text-slate-500">Try clearing filters or selecting another date.</p>
+              </div>
+            ) : mobileViewMode === 'agenda' ? (
+              <div className="space-y-3">
+                {mobileDayActivities.map(act => {
+                  const multiBg = getMultiTagBackground(act.tags, tags);
+                  return (
+                    <div
+                      key={act.id}
+                      onClick={() => setMobileSelectedActivity(act)}
+                      className={`rounded-2xl border shadow-sm overflow-hidden active:scale-[0.99] transition cursor-pointer ${
+                        darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div style={{ background: multiBg }} className="h-2 w-full" />
+                      <div className="p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="inline-flex items-center space-x-1.5 text-xs font-mono font-bold text-blue-600 dark:text-blue-400 bg-blue-500/10 px-2.5 py-1 rounded-lg">
+                            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span>{format12H(act.startTime)} – {format12H(act.endTime)}</span>
+                          </div>
+                          {act.stemUnits?.length > 0 && (
+                            <span className="bg-slate-900 text-amber-300 font-black text-[10px] uppercase tracking-wider px-2 py-1 rounded-md">
+                              {act.stemUnits.join(' • ')}
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="text-base font-bold leading-snug">{act.title}</h3>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                          {act.venue && (
+                            <div className="flex items-center space-x-1 text-rose-600 dark:text-rose-400 font-semibold">
+                              <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
+                              <span>{act.venue}</span>
                             </div>
-                            {isSelected && <Check className="w-3 h-3 text-blue-500 flex-shrink-0 ml-1" />}
-                          </button>
+                          )}
+                          {act.pax && (
+                            <div className="flex items-center space-x-1 text-indigo-600 dark:text-indigo-400 font-semibold">
+                              <Users className="w-3.5 h-3.5 flex-shrink-0" />
+                              <span>{act.pax} Pax</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {act.tags?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {act.tags.map(tName => {
+                              const tagObj = tags.find(t => t.name === tName);
+                              return (
+                                <span
+                                  key={tName}
+                                  style={{ backgroundColor: tagObj ? tagObj.color : '#cbd5e1' }}
+                                  className="text-slate-900 text-[11px] px-2 py-0.5 rounded-md font-bold border border-black/10"
+                                >
+                                  {tName}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* 100%-Width Single-Day Timeline View */
+              <div className={`rounded-2xl border overflow-hidden ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <div className="relative grid grid-cols-[58px_1fr] h-[720px] select-none w-full">
+                  <div className={`border-r-[6px] border-slate-200 dark:border-slate-800 relative font-mono text-[10px] text-slate-400 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                    {hourTicks.map(mins => {
+                      const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
+                      return (
+                        <div key={mins} style={{ top: `${topPercent}%` }} className="absolute left-0 right-0 -translate-y-1/2 text-center font-medium">
+                          {format12H(minsToTime(mins)).replace(':00 ', '')}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="relative h-full w-full">
+                    {hourTicks.map(mins => {
+                      const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
+                      return (
+                        <div key={mins} style={{ top: `${topPercent}%` }} className="absolute left-0 right-0 border-t border-slate-100 dark:border-slate-800/70 pointer-events-none" />
+                      );
+                    })}
+
+                    {computeOverlappingDayLayouts(mobileDayActivities, tags, true).map(act => {
+                      const startMins = timeToMins(act.startTime);
+                      const endMins = timeToMins(act.endTime);
+                      if (endMins <= currentStartMins || startMins >= currentEndMins) return null;
+
+                      const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
+                      const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
+
+                      return (
+                        <div
+                          key={act._virtualKey || act.id}
+                          onClick={() => setMobileSelectedActivity(act)}
+                          style={{
+                            top: `${topPercent}%`,
+                            height: `${heightPercent}%`,
+                            left: `${act.left}%`,
+                            width: `${act.width}%`,
+                            background: getMultiTagBackground(act.tags, tags)
+                          }}
+                          className="absolute rounded-md p-1.5 border border-slate-300/80 text-slate-900 shadow-xs overflow-hidden cursor-pointer"
+                        >
+                          <div className="font-bold text-[11px] leading-tight line-clamp-2">{act.title}</div>
+                          <div className="text-[9px] font-mono opacity-85 truncate mt-0.5">{format12H(act.startTime)}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Tap-to-Open Bottom Sheet for Full Event Details */}
+          {mobileSelectedActivity && (
+            <div
+              onClick={() => setMobileSelectedActivity(null)}
+              className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end justify-center no-print"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-lg rounded-t-3xl border-t shadow-2xl p-5 pb-8 space-y-4 max-h-[85vh] overflow-y-auto ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-1 mb-2" />
+
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1.5">
+                    {mobileSelectedActivity.stemUnits?.length > 0 && (
+                      <span className="inline-block bg-slate-900 text-amber-300 font-black text-[10px] uppercase tracking-widest px-2.5 py-1 rounded-md">
+                        {mobileSelectedActivity.stemUnits.join(' • ')}
+                      </span>
+                    )}
+                    <h3 className="text-lg font-bold leading-snug">{mobileSelectedActivity.title}</h3>
+                  </div>
+                  <button
+                    onClick={() => setMobileSelectedActivity(null)}
+                    className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5 text-sm">
+                  <div className="flex items-center space-x-2.5 text-slate-600 dark:text-slate-300">
+                    <Calendar className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                    <span className="font-medium">
+                      {EVENT_DATES.find(d => d.id === mobileSelectedActivity.date)?.label} ({EVENT_DATES.find(d => d.id === mobileSelectedActivity.date)?.dayName})
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2.5 text-slate-600 dark:text-slate-300 font-mono">
+                    <Clock className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                    <span className="font-semibold">
+                      {format12H(mobileSelectedActivity.startTime)} – {format12H(mobileSelectedActivity.endTime)}
+                    </span>
+                  </div>
+                  {mobileSelectedActivity.venue && (
+                    <div className="flex items-start space-x-2.5 text-rose-600 dark:text-rose-400 font-semibold">
+                      <MapPin className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      <span>{mobileSelectedActivity.venue}</span>
+                    </div>
+                  )}
+                  {mobileSelectedActivity.pax && (
+                    <div className="flex items-center space-x-2.5 text-indigo-600 dark:text-indigo-400 font-semibold">
+                      <Users className="w-4 h-4 flex-shrink-0" />
+                      <span>{mobileSelectedActivity.pax} Pax</span>
+                    </div>
+                  )}
+                </div>
+
+                {mobileSelectedActivity.description && (
+                  <div className={`p-3.5 rounded-xl text-xs leading-relaxed whitespace-pre-wrap ${darkMode ? 'bg-slate-950 text-slate-300' : 'bg-slate-50 text-slate-600'}`}>
+                    {mobileSelectedActivity.description}
+                  </div>
+                )}
+
+                {mobileSelectedActivity.tags?.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                      Participants / Tags
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {mobileSelectedActivity.tags.map(tName => {
+                        const tagObj = tags.find(t => t.name === tName);
+                        return (
+                          <span
+                            key={tName}
+                            style={{ backgroundColor: tagObj ? tagObj.color : '#cbd5e1' }}
+                            className="text-slate-900 text-xs px-2.5 py-1 rounded-lg font-bold border border-black/10"
+                          >
+                            {tName}
+                          </span>
                         );
                       })}
                     </div>
                   </div>
+                )}
 
-                  {!isReadOnly && (
-                    <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  onClick={() => setMobileSelectedActivity(null)}
+                  className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-bold text-sm shadow-md mt-2"
+                >
+                  Close Details
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* =====================================================================
+            DESKTOP VIEW & MOBILE ADMIN VIEW (100% UNTOUCHED + border-r-[6px])
+           ===================================================================== */
+        <>
+          {/* Hover Activity Details Popover Card */}
+          {hoverPopover && (
+            <div
+              style={{ top: `${hoverPopover.y}px`, left: `${hoverPopover.x}px` }}
+              onMouseEnter={handlePopoverMouseEnter}
+              onMouseLeave={handlePopoverMouseLeave}
+              className={`fixed z-50 w-72 p-4 rounded-xl shadow-2xl border transition-opacity duration-200 pointer-events-auto no-print max-h-96 overflow-y-auto ${
+                darkMode ? 'bg-slate-900/95 border-slate-700 text-slate-100' : 'bg-white/95 border-slate-300 text-slate-800'
+              }`}
+            >
+              {hoverPopover.act.stemUnits && hoverPopover.act.stemUnits.length > 0 && (
+                <div className="w-full bg-slate-900 text-amber-300 font-black text-[10px] uppercase tracking-widest px-2.5 py-1 rounded-md text-center mb-2.5 shadow-sm border border-amber-400/30">
+                  {hoverPopover.act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between text-xs font-bold text-blue-600 dark:text-blue-400 mb-1.5">
+                <div className="flex items-center space-x-1.5">
+                  <Info className="w-4 h-4 flex-shrink-0" />
+                  <span>Activity Overview</span>
+                </div>
+                {!isReadOnly && (
+                  <div className="flex items-center space-x-1">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const actToCopy = hoverPopover.act;
+                        setHoverPopover(null);
+                        handleCopyActivity(actToCopy);
+                      }}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] px-2 py-0.5 rounded font-semibold transition flex items-center space-x-1 shadow-xs"
+                      title="Copy Activity"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const actToEdit = hoverPopover.act;
+                        setHoverPopover(null);
+                        openEditActivityModal(actToEdit);
+                      }}
+                      className="bg-blue-600 hover:bg-blue-700 text-white text-[10px] px-2 py-0.5 rounded font-semibold transition flex items-center space-x-1 shadow-xs"
+                      title="Edit Activity Details"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <h4 className="font-bold text-sm leading-snug mb-2.5 text-slate-900 dark:text-slate-100 break-words whitespace-normal">
+                {hoverPopover.act.title}
+              </h4>
+
+              <div className="space-y-2 text-xs font-medium">
+                <div className="flex items-center space-x-2 text-slate-600 dark:text-slate-300">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                  <span>
+                    {EVENT_DATES.find(d => d.id === hoverPopover.act.date)?.label} ({EVENT_DATES.find(d => d.id === hoverPopover.act.date)?.dayName})
+                  </span>
+                </div>
+
+                <div className="flex items-center space-x-2 text-slate-600 dark:text-slate-300 font-mono">
+                  <Clock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                  <span>{format12H(hoverPopover.act.startTime)} – {format12H(hoverPopover.act.endTime)}</span>
+                </div>
+
+                {hoverPopover.act.venue && (
+                  <div className="flex items-start space-x-2 text-rose-600 dark:text-rose-400 font-semibold break-words">
+                    <MapPin className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <span className="break-words">{hoverPopover.act.venue}</span>
+                  </div>
+                )}
+
+                {hoverPopover.act.pax && (
+                  <div className="flex items-center space-x-2 text-indigo-600 dark:text-indigo-400 font-semibold">
+                    <Users className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>{hoverPopover.act.pax} Pax</span>
+                  </div>
+                )}
+
+                {hoverPopover.act.description && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap break-words select-text">
+                    {hoverPopover.act.description}
+                  </div>
+                )}
+
+                {hoverPopover.act.tags && hoverPopover.act.tags.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-1">
+                    {hoverPopover.act.tags.map(tName => {
+                      const tagObj = tags.find(t => t.name === tName);
+                      return (
+                        <span
+                          key={tName}
+                          style={{ backgroundColor: tagObj ? tagObj.color : '#cbd5e1' }}
+                          className="text-slate-900 text-[10px] px-2 py-0.5 rounded font-bold border border-slate-300/50 shadow-xs break-words"
+                        >
+                          {tName}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Read-Only Mode Banner */}
+          {readOnlyBanner && (
+            <div className="bg-amber-500 text-slate-950 font-semibold px-4 py-2 flex flex-wrap items-center justify-between gap-2 shadow-md no-print text-xs sm:text-sm">
+              <div className="flex items-center space-x-2">
+                <Eye className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse flex-shrink-0" />
+                <span>👁️ <strong>Read-Only Live View Mode</strong> — You are viewing a live schedule. All updates made by the admin sync here automatically in real time.</span>
+              </div>
+
+              <button
+                onClick={() => setIsQuickStartOpen(true)}
+                className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 shadow-sm ml-auto"
+                title="Open Quick Start Guide"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span>Quick Start Guide</span>
+              </button>
+            </div>
+          )}
+
+          {/* Navigation Header */}
+          <header className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${darkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-slate-200'} px-4 py-3 shadow-sm no-print`}>
+            <div className="w-full flex flex-wrap items-center justify-between gap-3">
+
+              <div className="flex items-center space-x-3">
+                <div className="bg-gradient-to-tr from-blue-600 to-indigo-600 p-2 rounded-xl text-white shadow-md">
+                  <Calendar className="w-6 h-6" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold tracking-tight bg-gradient-to-r from-blue-600 to-indigo-500 bg-clip-text text-transparent">
+                    YMSAT Schedule Planner
+                  </h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {EVENT_DATES.find(d => d.id === startDateFilter)?.label} – {EVENT_DATES.find(d => d.id === endDateFilter)?.label} • {format12H(gridStartTime)} – {format12H(gridEndTime)}
+                  </p>
+                </div>
+
+                <div className="ml-2">
+                  {syncStatus === 'synced' && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                      <span className="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      🟢 Live Cloud Sync Active
+                    </span>
+                  )}
+                  {syncStatus === 'local' && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300">
+                      <span className="w-2 h-2 mr-1.5 rounded-full bg-amber-500"></span>
+                      🟡 Local Cache
+                    </span>
+                  )}
+                  {syncStatus === 'connecting' && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300">
+                      <RefreshCw className="w-3 h-3 mr-1 animate-spin" />
+                      Syncing...
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center space-x-2">
+                {currentUser ? (
+                  <button
+                    onClick={handleAdminLogout}
+                    className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
+                    title="Sign Out Admin Account"
+                  >
+                    Admin Logout
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setIsLoginModalOpen(true)}
+                    className="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
+                    title="Admin Sign In"
+                  >
+                    Admin Login
+                  </button>
+                )}
+
+                {!isReadOnly && (
+                  <>
+                    <div className="flex items-center space-x-1 border-r pr-2 border-slate-200 dark:border-slate-800">
                       <button
-                        onClick={() => {
-                          setIsFilterMenuOpen(false);
-                          startCreateTag();
-                          setIsTagModalOpen(true);
-                        }}
-                        className="w-full flex items-center justify-center space-x-1 py-1 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+                        onClick={handleUndo}
+                        disabled={undoStack.length === 0}
+                        className={`p-2 rounded-lg border transition ${
+                          undoStack.length === 0
+                            ? 'opacity-40 cursor-not-allowed border-slate-200 dark:border-slate-800 text-slate-400'
+                            : darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
+                        }`}
+                        title="Undo Action (Ctrl+Z)"
                       >
-                        <Tag className="w-3 h-3" />
-                        <span>Manage Tags & Units</span>
+                        <Undo2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={handleRedo}
+                        disabled={redoStack.length === 0}
+                        className={`p-2 rounded-lg border transition ${
+                          redoStack.length === 0
+                            ? 'opacity-40 cursor-not-allowed border-slate-200 dark:border-slate-800 text-slate-400'
+                            : darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
+                        }`}
+                        title="Redo Action (Ctrl+Y / Ctrl+Shift+Z)"
+                      >
+                        <Redo2 className="w-4 h-4" />
                       </button>
                     </div>
+
+                    <button
+                      onClick={() => openAddActivityModal(startDateFilter)}
+                      className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shadow-sm transition flex items-center space-x-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Add Activity</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  onClick={handleTriggerPrint}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition flex items-center space-x-1.5 ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
+                  title="Print Schedule Grid"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Print Schedule</span>
+                </button>
+
+                <button
+                  onClick={() => setIsShareModalOpen(true)}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition flex items-center space-x-1.5 ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
+                  title="Generate Live Read-Only Share URL or Embed Snippet"
+                >
+                  <Share2 className="w-4 h-4 text-indigo-500" />
+                  <span>Share Link</span>
+                </button>
+
+                {!isReadOnly && (
+                  <button
+                    onClick={() => setIsSettingsOpen(true)}
+                    className={`p-2 rounded-lg border transition ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700' : 'border-slate-300 bg-white hover:bg-slate-50'}`}
+                    title="Settings & JSON Backup"
+                  >
+                    <Layers className="w-4 h-4" />
+                  </button>
+                )}
+
+                <button
+                  onClick={() => setDarkMode(!darkMode)}
+                  className={`p-2 rounded-lg border transition ${darkMode ? 'border-slate-700 bg-slate-800 text-yellow-400' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+                  title="Toggle Theme"
+                >
+                  {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Print Header */}
+          <div className="hidden print-header-banner p-4 border-b-2 border-slate-900 mb-4 text-slate-900">
+            <h1 className="text-2xl font-bold tracking-tight">YMSAT 2027 Schedule Planner</h1>
+            <p className="text-sm font-semibold text-slate-700 mt-0.5">
+              Date Range: {EVENT_DATES.find(d => d.id === startDateFilter)?.label} to {EVENT_DATES.find(d => d.id === endDateFilter)?.label} ({format12H(gridStartTime)} – {format12H(gridEndTime)})
+            </p>
+          </div>
+
+          {/* Main Content Area */}
+          <main className={`flex-1 w-full px-4 py-4 space-y-4 ${expandedDay ? 'no-print' : ''}`}>
+
+            {/* Toolbar Bar */}
+            <div className={`p-3.5 rounded-xl border shadow-sm flex flex-wrap items-center justify-between gap-3 no-print ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative w-44 sm:w-56">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search activity, venue, STEM unit..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500 transition ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-800'}`}
+                  />
+                  {searchQuery && (
+                    <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Grid Scale Sliders */}
+                <div className="flex items-center space-x-3 text-xs font-semibold px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50">
+                  <div className="flex items-center space-x-1.5" title="Scale Calendar Width (100% - 500%)">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">W: {gridWidthScale}%</span>
+                    <input
+                      type="range"
+                      min="100"
+                      max="500"
+                      step="10"
+                      value={gridWidthScale}
+                      onChange={(e) => setGridWidthScale(Number(e.target.value))}
+                      className="w-16 sm:w-20 accent-blue-600 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="flex items-center space-x-1.5" title="Scale Calendar Height (100% - 500%)">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">H: {gridHeightScale}%</span>
+                    <input
+                      type="range"
+                      min="100"
+                      max="500"
+                      step="10"
+                      value={gridHeightScale}
+                      onChange={(e) => setGridHeightScale(Number(e.target.value))}
+                      className="w-16 sm:w-20 accent-blue-600 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg cursor-pointer"
+                    />
+                  </div>
+
+                  {(gridWidthScale !== 200 || gridHeightScale !== 100) && (
+                    <button
+                      onClick={() => { setGridWidthScale(200); setGridHeightScale(100); }}
+                      className="text-[10px] text-blue-500 hover:underline font-bold pl-1"
+                      title="Reset Grid Dimensions to Default (200% W, 100% H)"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                {/* Layout Controls */}
+                <div className="flex items-center space-x-1.5 border-l pl-2 border-slate-200 dark:border-slate-800">
+                  <button
+                    onClick={() => {
+                      const allDisplayedFit = displayedDates.every(d => autoFitLaneDayIds.includes(d.id));
+                      if (allDisplayedFit) {
+                        setAutoFitLaneDayIds(prev => prev.filter(id => !displayedDates.some(d => d.id === id)));
+                      } else {
+                        setAutoFitLaneDayIds(prev => Array.from(new Set([...prev, ...displayedDates.map(d => d.id)])));
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
+                      displayedDates.every(d => autoFitLaneDayIds.includes(d.id))
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                    title="Collapse empty grade lanes automatically for all days based on active tags"
+                  >
+                    <Columns className="w-3.5 h-3.5" />
+                    <span>Auto-Fit All Lanes</span>
+                  </button>
+
+                  {emptyDayIds.length > 0 && (
+                    <button
+                      onClick={() => {
+                        const allEmptyAlreadyMinimized = emptyDayIds.every(id => minimizedDayIds.includes(id));
+                        if (allEmptyAlreadyMinimized) {
+                          setMinimizedDayIds(prev => prev.filter(id => !emptyDayIds.includes(id)));
+                        } else {
+                          setMinimizedDayIds(prev => Array.from(new Set([...prev, ...emptyDayIds])));
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
+                        emptyDayIds.every(id => minimizedDayIds.includes(id))
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                      title="Minimize all days with 0 scheduled activities"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span>Empty Days ({emptyDayIds.length})</span>
+                    </button>
+                  )}
+
+                  {(minimizedDayIds.length > 0 || autoFitLaneDayIds.length > 0) && (
+                    <button
+                      onClick={handleResetWidths}
+                      className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition flex items-center space-x-1"
+                      title="Reset all day column widths and grade lanes back to full size"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Widths & Lanes</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center space-x-2">
+                <button
+                  onClick={() => setIsRangeSettingsOpen(!isRangeSettingsOpen)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center space-x-1.5 transition ${
+                    isRangeSettingsOpen
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Display Range</span>
+                </button>
+
+                {/* Filter Menu */}
+                <div className="relative" ref={filterMenuRef}>
+                  <button
+                    onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center space-x-1.5 transition ${
+                      totalActiveFilterCount > 0
+                        ? 'bg-blue-500/10 border-blue-500 text-blue-600 dark:text-blue-400'
+                        : darkMode
+                        ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                    {totalActiveFilterCount > 0 && (
+                      <span className="bg-blue-600 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+                        {totalActiveFilterCount}
+                      </span>
+                    )}
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isFilterMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isFilterMenuOpen && (
+                    <div className={`absolute right-0 sm:left-0 sm:right-auto mt-2 w-64 rounded-xl border shadow-xl z-40 p-2.5 space-y-2.5 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+                      <div className="flex items-center justify-between px-1 py-0.5 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                        <span>Filter Options</span>
+                        {totalActiveFilterCount > 0 && (
+                          <button
+                            onClick={() => {
+                              setSelectedTagFilters([]);
+                              setSelectedStemFilters([]);
+                            }}
+                            className="text-blue-500 hover:underline capitalize text-[11px] font-medium"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-1.5 flex items-center justify-between">
+                          <span>STEM Units In-Charge</span>
+                          {selectedStemFilters.length > 0 && (
+                            <button
+                              onClick={() => setSelectedStemFilters([])}
+                              className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-normal lowercase"
+                            >
+                              clear
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {stemUnits.map(unit => {
+                            const isSelected = selectedStemFilters.includes(unit);
+                            return (
+                              <button
+                                key={unit}
+                                onClick={() => {
+                                  if (isSelected) {
+                                    setSelectedStemFilters(selectedStemFilters.filter(u => u !== unit));
+                                  } else {
+                                    setSelectedStemFilters([...selectedStemFilters, unit]);
+                                  }
+                                }}
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase border transition ${
+                                  isSelected
+                                    ? 'bg-slate-900 text-amber-300 border-slate-900 dark:bg-amber-400 dark:text-slate-950 dark:border-amber-400'
+                                    : darkMode
+                                    ? 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
+                                    : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {isSelected && <Check className="w-2.5 h-2.5 inline mr-0.5" />}
+                                {unit}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1 flex items-center justify-between">
+                          <span>Grade / Event Tags</span>
+                          {selectedTagFilters.length > 0 && (
+                            <button
+                              onClick={() => setSelectedTagFilters([])}
+                              className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-normal lowercase"
+                            >
+                              clear
+                            </button>
+                          )}
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-1 py-1">
+                          {tags.map(tag => {
+                            const isSelected = selectedTagFilters.includes(tag.name);
+                            return (
+                              <button
+                                key={tag.id}
+                                onClick={() => {
+                                  if (isSelected) {
+                                    setSelectedTagFilters(selectedTagFilters.filter(t => t !== tag.name));
+                                  } else {
+                                    setSelectedTagFilters([...selectedTagFilters, tag.name]);
+                                  }
+                                }}
+                                className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs font-medium transition ${
+                                  isSelected
+                                    ? darkMode ? 'bg-slate-800 text-white font-semibold' : 'bg-slate-100 text-slate-900 font-semibold'
+                                    : 'hover:bg-slate-100 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center space-x-2 truncate">
+                                  <span style={{ backgroundColor: tag.color }} className="w-3 h-3 rounded-full border border-slate-400/40 flex-shrink-0" />
+                                  <span className="truncate">{tag.name}</span>
+                                </div>
+                                {isSelected && <Check className="w-3 h-3 text-blue-500 flex-shrink-0 ml-1" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {!isReadOnly && (
+                        <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800">
+                          <button
+                            onClick={() => {
+                              setIsFilterMenuOpen(false);
+                              startCreateTag();
+                              setIsTagModalOpen(true);
+                            }}
+                            className="w-full flex items-center justify-center space-x-1 py-1 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+                          >
+                            <Tag className="w-3 h-3" />
+                            <span>Manage Tags & Units</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {!isReadOnly && (
+                  <button
+                    onClick={() => {
+                      startCreateTag();
+                      setIsTagModalOpen(true);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center space-x-1 transition ${darkMode ? 'border-indigo-800 bg-indigo-950/60 text-indigo-300 hover:bg-indigo-900/80' : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
+                    title="Manage Tags & STEM Unit Order"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Manage Tags & Units</span>
+                  </button>
+                )}
+              </div>
+
+              {!isReadOnly && (
+                <div className="flex items-center space-x-2 border-l pl-3 border-slate-300 dark:border-slate-700">
+                  <button
+                    onClick={() => {
+                      setBatchMode(!batchMode);
+                      setSelectedActIds(new Set());
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center space-x-1.5 ${batchMode ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300' : 'border-slate-300 bg-white text-slate-700'}`}
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{batchMode ? 'Exit Batch Mode' : 'Batch Select'}</span>
+                  </button>
+
+                  {batchMode && selectedActIds.size > 0 && (
+                    <button
+                      onClick={handleBatchDelete}
+                      className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition flex items-center space-x-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Selected ({selectedActIds.size})</span>
+                    </button>
                   )}
                 </div>
               )}
             </div>
 
-            {!isReadOnly && (
-              <button
-                onClick={() => {
-                  startCreateTag();
-                  setIsTagModalOpen(true);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center space-x-1 transition ${darkMode ? 'border-indigo-800 bg-indigo-950/60 text-indigo-300 hover:bg-indigo-900/80' : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
-                title="Manage Tags & STEM Unit Order"
-              >
-                <Tag className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Manage Tags & Units</span>
-              </button>
-            )}
-          </div>
-
-          {!isReadOnly && (
-            <div className="flex items-center space-x-2 border-l pl-3 border-slate-300 dark:border-slate-700">
-              <button
-                onClick={() => {
-                  setBatchMode(!batchMode);
-                  setSelectedActIds(new Set());
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center space-x-1.5 ${batchMode ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300' : 'border-slate-300 bg-white text-slate-700'}`}
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>{batchMode ? 'Exit Batch Mode' : 'Batch Select'}</span>
-              </button>
-
-              {batchMode && selectedActIds.size > 0 && (
-                <button
-                  onClick={handleBatchDelete}
-                  className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition flex items-center space-x-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete Selected ({selectedActIds.size})</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Display Range Panel */}
-        {isRangeSettingsOpen && (
-          <div className={`p-4 rounded-xl border shadow-sm transition-all no-print ${darkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-slate-100/90 border-slate-300'} grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end`}>
-            <div>
-              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Display Start Date</label>
-              <select
-                value={startDateFilter}
-                onChange={(e) => {
-                  const newStart = e.target.value;
-                  setStartDateFilter(newStart);
-                  if (newStart > endDateFilter) setEndDateFilter(newStart);
-                }}
-                className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
-              >
-                {EVENT_DATES.map(d => (
-                  <option key={d.id} value={d.id}>{d.label} ({d.dayName})</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Display End Date</label>
-              <select
-                value={endDateFilter}
-                onChange={(e) => {
-                  const newEnd = e.target.value;
-                  if (newEnd >= startDateFilter) setEndDateFilter(newEnd);
-                }}
-                className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
-              >
-                {EVENT_DATES.filter(d => d.id >= startDateFilter).map(d => (
-                  <option key={d.id} value={d.id}>{d.label} ({d.dayName})</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Grid Start Time</label>
-              <input
-                type="time"
-                step="1800"
-                value={gridStartTime}
-                onChange={(e) => setGridStartTime(e.target.value)}
-                className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-mono font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Grid End Time</label>
-              <input
-                type="time"
-                step="1800"
-                value={gridEndTime}
-                onChange={(e) => setGridEndTime(e.target.value)}
-                className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-mono font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Conflict Warning Banner */}
-        {conflictSummary.total > 0 && (
-          <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3 flex flex-wrap items-center justify-between text-xs text-rose-700 dark:text-rose-300 gap-2 no-print">
-            <div className="flex items-center space-x-2">
-              <AlertTriangle className="w-4 h-4 text-rose-500 flex-shrink-0" />
-              <span>
-                <strong>Scheduling Conflicts Detected:</strong> {conflictSummary.tagConflicts > 0 && `${conflictSummary.tagConflicts} Tag Overlap(s)`} {conflictSummary.venueConflicts > 0 && `${conflictSummary.venueConflicts} Venue Double-Booking(s)`}.
-              </span>
-            </div>
-            <span className="font-mono text-[10px] bg-rose-200 dark:bg-rose-900/50 px-2 py-0.5 rounded">
-              ⚠️ Conflict Rules Enforced
-            </span>
-          </div>
-        )}
-
-        {/* Main Grid Viewport */}
-        <div className={`rounded-xl border shadow-sm overflow-auto max-h-[75vh] ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-          <div
-            style={{
-              width: `${gridWidthScale}%`,
-              minWidth: `${(gridWidthScale / 100) * 1000}px`
-            }}
-            className="transition-all duration-150"
-          >
-            {/* Header Row */}
-            <div
-              style={{ display: 'grid', gridTemplateColumns: gridColumnsTemplate }}
-              className={`sticky top-0 z-20 border-b text-center text-xs font-semibold ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}
-            >
-              <div className={`p-3 flex items-center justify-center border-r-[3px] border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-400 sticky left-0 top-0 z-30 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
-                Time
-              </div>
-              {displayedDates.map((d) => {
-                const dayActCount = filteredActivities.filter(a => a.date === d.id).length;
-                const isMinimized = minimizedDayIds.includes(d.id);
-                const isFitLanes = autoFitLaneDayIds.includes(d.id);
-
-                if (isMinimized) {
-                  return (
-                    <div key={d.id} className="p-2 border-r-[3px] border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between bg-slate-200/50 dark:bg-slate-950/80">
-                      <div className="font-bold text-slate-700 dark:text-slate-300 text-[10px] truncate w-full text-center" title={`${d.label} (${d.dayName})`}>
-                        {d.label.split(',')[0]}
-                      </div>
-                      <div className="text-[9px] text-slate-400 font-mono my-1">
-                        ({dayActCount})
-                      </div>
-                      <button
-                        onClick={() => toggleMinimizeDay(d.id)}
-                        className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 p-0.5 rounded hover:bg-indigo-100 dark:hover:bg-slate-800 transition"
-                        title="Restore Day Column Width"
-                      >
-                        <Maximize2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div key={d.id} className="p-2.5 border-r-[3px] border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between group">
-                    <div>
-                      <div className="font-bold text-slate-900 dark:text-slate-100">{d.label}</div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">{d.dayName}</div>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between w-full px-1 no-print">
-                      <span className="text-[10px] bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 rounded-full text-slate-600 dark:text-slate-400 font-mono">
-                        {dayActCount} {dayActCount === 1 ? 'act' : 'acts'}
-                      </span>
-                      <div className="flex items-center space-x-1">
-                        <button
-                          onClick={() => toggleAutoFitDayLanes(d.id)}
-                          className={`px-1 py-0.5 rounded transition flex items-center space-x-0.5 text-[9px] font-semibold ${
-                            isFitLanes
-                              ? 'bg-indigo-600 text-white font-bold'
-                              : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-200 dark:hover:bg-slate-800'
-                          }`}
-                          title={isFitLanes ? "Restore all grade lanes for this day" : "Minimize empty grade lanes on this day"}
-                        >
-                          <Columns className="w-2.5 h-2.5" />
-                          <span>{isFitLanes ? 'Fitted' : 'Fit'}</span>
-                        </button>
-
-                        <button
-                          onClick={() => toggleMinimizeDay(d.id)}
-                          className="text-slate-400 hover:text-indigo-600 px-1 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center space-x-0.5 text-[9px] font-semibold"
-                          title="Minimize Day Column Width"
-                        >
-                          <Minimize2 className="w-2.5 h-2.5" />
-                          <span>Min</span>
-                        </button>
-
-                        <button
-                          onClick={() => setExpandedDay(d.id)}
-                          className="text-blue-500 hover:text-blue-600 px-1 py-0.5 rounded hover:bg-blue-50 dark:hover:bg-slate-800 transition flex items-center space-x-0.5 text-[9px] font-semibold"
-                          title="Expand Full-Screen Single Day View"
-                        >
-                          <Maximize2 className="w-2.5 h-2.5" />
-                          <span>Full</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Time Grid Layout Body */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: gridColumnsTemplate,
-                height: `${Math.round(500 * (gridHeightScale / 100))}px`
-              }}
-              className="relative select-none transition-all duration-150"
-            >
-
-              {/* Time Column */}
-              <div className={`border-r-[3px] border-slate-200 dark:border-slate-800 relative font-mono text-[11px] text-slate-400 sticky left-0 z-10 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
-                {hourTicks.map((mins) => {
-                  const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
-                  return (
-                    <div
-                      key={mins}
-                      style={{ top: `${topPercent}%` }}
-                      className="absolute left-0 right-0 -translate-y-1/2 text-center pr-2 font-medium"
-                    >
-                      {format12H(minsToTime(mins))}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Event Columns */}
-              {displayedDates.map((d) => {
-                const dayActivities = filteredActivities.filter(a => a.date === d.id);
-                const isAutoFitLanes = autoFitLaneDayIds.includes(d.id);
-                const layoutedActivities = computeOverlappingDayLayouts(dayActivities, tags, isAutoFitLanes);
-
-                return (
-                  <div
-                    key={d.id}
-                    data-day-column="true"
-                    data-day-id={d.id}
-                    className={`relative border-r-[3px] border-slate-200 dark:border-slate-800 h-full group/col ${
-                      minimizedDayIds.includes(d.id) ? 'bg-slate-100/50 dark:bg-slate-950/40' : ''
-                    }`}
+            {/* Display Range Panel */}
+            {isRangeSettingsOpen && (
+              <div className={`p-4 rounded-xl border shadow-sm transition-all no-print ${darkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-slate-100/90 border-slate-300'} grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end`}>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Display Start Date</label>
+                  <select
+                    value={startDateFilter}
+                    onChange={(e) => {
+                      const newStart = e.target.value;
+                      setStartDateFilter(newStart);
+                      if (newStart > endDateFilter) setEndDateFilter(newStart);
+                    }}
+                    className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
                   >
-                    {/* Hourly Grid Lines */}
+                    {EVENT_DATES.map(d => (
+                      <option key={d.id} value={d.id}>{d.label} ({d.dayName})</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Display End Date</label>
+                  <select
+                    value={endDateFilter}
+                    onChange={(e) => {
+                      const newEnd = e.target.value;
+                      if (newEnd >= startDateFilter) setEndDateFilter(newEnd);
+                    }}
+                    className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
+                  >
+                    {EVENT_DATES.filter(d => d.id >= startDateFilter).map(d => (
+                      <option key={d.id} value={d.id}>{d.label} ({d.dayName})</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Grid Start Time</label>
+                  <input
+                    type="time"
+                    step="1800"
+                    value={gridStartTime}
+                    onChange={(e) => setGridStartTime(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-mono font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Grid End Time</label>
+                  <input
+                    type="time"
+                    step="1800"
+                    value={gridEndTime}
+                    onChange={(e) => setGridEndTime(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 text-xs rounded-lg border font-mono font-semibold ${darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'}`}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Conflict Warning Banner */}
+            {conflictSummary.total > 0 && (
+              <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3 flex flex-wrap items-center justify-between text-xs text-rose-700 dark:text-rose-300 gap-2 no-print">
+                <div className="flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-500 flex-shrink-0" />
+                  <span>
+                    <strong>Scheduling Conflicts Detected:</strong> {conflictSummary.tagConflicts > 0 && `${conflictSummary.tagConflicts} Tag Overlap(s)`} {conflictSummary.venueConflicts > 0 && `${conflictSummary.venueConflicts} Venue Double-Booking(s)`}.
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] bg-rose-200 dark:bg-rose-900/50 px-2 py-0.5 rounded">
+                  ⚠️ Conflict Rules Enforced
+                </span>
+              </div>
+            )}
+
+            {/* Main Grid Viewport */}
+            <div className={`rounded-xl border shadow-sm overflow-auto max-h-[75vh] ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+              <div
+                style={{
+                  width: `${gridWidthScale}%`,
+                  minWidth: `${(gridWidthScale / 100) * 1000}px`
+                }}
+                className="transition-all duration-150"
+              >
+                {/* Header Row */}
+                <div
+                  style={{ display: 'grid', gridTemplateColumns: gridColumnsTemplate }}
+                  className={`sticky top-0 z-20 border-b text-center text-xs font-semibold ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}
+                >
+                  <div className={`p-3 flex items-center justify-center border-r-[6px] border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-400 sticky left-0 top-0 z-30 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
+                    Time
+                  </div>
+                  {displayedDates.map((d) => {
+                    const dayActCount = filteredActivities.filter(a => a.date === d.id).length;
+                    const isMinimized = minimizedDayIds.includes(d.id);
+                    const isFitLanes = autoFitLaneDayIds.includes(d.id);
+
+                    if (isMinimized) {
+                      return (
+                        <div key={d.id} className="p-2 border-r-[6px] border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between bg-slate-200/50 dark:bg-slate-950/80">
+                          <div className="font-bold text-slate-700 dark:text-slate-300 text-[10px] truncate w-full text-center" title={`${d.label} (${d.dayName})`}>
+                            {d.label.split(',')[0]}
+                          </div>
+                          <div className="text-[9px] text-slate-400 font-mono my-1">
+                            ({dayActCount})
+                          </div>
+                          <button
+                            onClick={() => toggleMinimizeDay(d.id)}
+                            className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 p-0.5 rounded hover:bg-indigo-100 dark:hover:bg-slate-800 transition"
+                            title="Restore Day Column Width"
+                          >
+                            <Maximize2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={d.id} className="p-2.5 border-r-[6px] border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between group">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">{d.label}</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">{d.dayName}</div>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between w-full px-1 no-print">
+                          <span className="text-[10px] bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 rounded-full text-slate-600 dark:text-slate-400 font-mono">
+                            {dayActCount} {dayActCount === 1 ? 'act' : 'acts'}
+                          </span>
+                          <div className="flex items-center space-x-1">
+                            <button
+                              onClick={() => toggleAutoFitDayLanes(d.id)}
+                              className={`px-1 py-0.5 rounded transition flex items-center space-x-0.5 text-[9px] font-semibold ${
+                                isFitLanes
+                                  ? 'bg-indigo-600 text-white font-bold'
+                                  : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-200 dark:hover:bg-slate-800'
+                              }`}
+                              title={isFitLanes ? "Restore all grade lanes for this day" : "Minimize empty grade lanes on this day"}
+                            >
+                              <Columns className="w-2.5 h-2.5" />
+                              <span>{isFitLanes ? 'Fitted' : 'Fit'}</span>
+                            </button>
+
+                            <button
+                              onClick={() => toggleMinimizeDay(d.id)}
+                              className="text-slate-400 hover:text-indigo-600 px-1 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center space-x-0.5 text-[9px] font-semibold"
+                              title="Minimize Day Column Width"
+                            >
+                              <Minimize2 className="w-2.5 h-2.5" />
+                              <span>Min</span>
+                            </button>
+
+                            <button
+                              onClick={() => setExpandedDay(d.id)}
+                              className="text-blue-500 hover:text-blue-600 px-1 py-0.5 rounded hover:bg-blue-50 dark:hover:bg-slate-800 transition flex items-center space-x-0.5 text-[9px] font-semibold"
+                              title="Expand Full-Screen Single Day View"
+                            >
+                              <Maximize2 className="w-2.5 h-2.5" />
+                              <span>Full</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Time Grid Layout Body */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: gridColumnsTemplate,
+                    height: `${Math.round(500 * (gridHeightScale / 100))}px`
+                  }}
+                  className="relative select-none transition-all duration-150"
+                >
+
+                  {/* Time Column */}
+                  <div className={`border-r-[6px] border-slate-200 dark:border-slate-800 relative font-mono text-[11px] text-slate-400 sticky left-0 z-10 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
                     {hourTicks.map((mins) => {
                       const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
                       return (
                         <div
                           key={mins}
                           style={{ top: `${topPercent}%` }}
-                          className="absolute left-0 right-0 border-t border-slate-100 dark:border-slate-800/60 pointer-events-none"
-                        />
-                      );
-                    })}
-
-                    {/* Quick Add Hover Trigger */}
-                    {!isReadOnly && !batchMode && !draggingAct && (
-                      <div
-                        onClick={() => openAddActivityModal(d.id, gridStartTime)}
-                        className="absolute inset-0 bg-blue-500/0 hover:bg-blue-500/5 transition cursor-pointer flex items-center justify-center opacity-0 hover:opacity-100 no-print"
-                      >
-                        <span className="bg-blue-600 text-white text-[11px] px-2 py-1 rounded shadow font-medium flex items-center space-x-1">
-                          <Plus className="w-3 h-3" />
-                          <span>Add to {d.label}</span>
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Main Calendar Activity Event Cards (No scrollbars in main view) */}
-                    {layoutedActivities.map((act) => {
-                      const startMins = timeToMins(act.startTime);
-                      const endMins = timeToMins(act.endTime);
-
-                      if (endMins <= currentStartMins || startMins >= currentEndMins) return null;
-
-                      const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
-                      const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
-
-                      const conflicts = conflictMap.get(act.id) || { tagConflict: false, venueConflict: false };
-                      const isTagConf = conflicts.tagConflict;
-                      const isVenueConf = conflicts.venueConflict;
-                      const isSelected = selectedActIds.has(act.id);
-                      const isBeingDragged = draggingAct?.actId === act.id;
-
-                      let cardStyle = {};
-                      let cardClasses = "absolute rounded-md p-1.5 shadow-sm border transition-all text-xs overflow-hidden max-h-full flex flex-col justify-between group/card select-none break-words whitespace-normal ";
-
-                      if (!isReadOnly && !batchMode) {
-                        cardClasses += "cursor-grab active:cursor-grabbing ";
-                      }
-
-                      if (isBeingDragged) {
-                        cardClasses += "z-30 opacity-90 ring-2 ring-blue-500 shadow-xl scale-[1.02] ";
-                      }
-
-                      if (isTagConf && isVenueConf) {
-                        cardClasses += "bg-slate-950 text-white border-2 border-blue-500 ring-2 ring-rose-500 ";
-                        cardStyle = {
-                          backgroundImage: 'repeating-linear-gradient(45deg, #000, #000 10px, #fff 10px, #fff 20px)',
-                          color: '#000'
-                        };
-                      } else if (isTagConf) {
-                        cardClasses += "bg-slate-950 text-white border-slate-900 font-medium ";
-                      } else if (isVenueConf) {
-                        cardClasses += "bg-white text-slate-950 border-[3px] border-blue-600 font-medium shadow-md ";
-                      } else {
-                        const multiBg = getMultiTagBackground(act.tags, tags);
-                        cardStyle = { background: multiBg };
-                        cardClasses += "border-slate-300/70 dark:border-slate-700/70 text-slate-900 font-medium hover:shadow-md ";
-                      }
-
-                      return (
-                        <div
-                          key={act._virtualKey || act.id}
-                          style={{
-                            top: `${topPercent}%`,
-                            height: `${heightPercent}%`,
-                            left: `${act.left}%`,
-                            width: `${act.width}%`,
-                            ...cardStyle
-                          }}
-                          onMouseEnter={(e) => handleActivityMouseEnter(e, act)}
-                          onMouseLeave={handleActivityMouseLeave}
-                          onMouseDown={(e) => handleMouseDown(e, act, false)}
-                          onClick={(e) => {
-                            if (batchMode) {
-                              e.stopPropagation();
-                              const newSet = new Set(selectedActIds);
-                              if (newSet.has(act.id)) newSet.delete(act.id);
-                              else newSet.add(act.id);
-                              setSelectedActIds(newSet);
-                            }
-                          }}
-                          className={cardClasses}
+                          className="absolute left-0 right-0 -translate-y-1/2 text-center pr-2 font-medium"
                         >
-                          <div className="overflow-hidden w-full">
-                            {act.stemUnits && act.stemUnits.length > 0 && (
-                              <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[9px] px-1 py-0.5 uppercase tracking-wider text-center truncate border-b border-amber-400/30 rounded-t-sm mb-1 shadow-xs">
-                                {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
-                              </div>
-                            )}
-
-                            <div className="flex items-start justify-between gap-1">
-                              <div className="font-bold text-[11px] leading-tight break-words truncate">
-                                {act.title}
-                              </div>
-
-                              {batchMode && (
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => { }}
-                                  className="rounded border-slate-400 text-blue-600 focus:ring-0 no-print flex-shrink-0"
-                                />
-                              )}
-                            </div>
-
-                            <div className="text-[10px] opacity-90 flex items-center space-x-1 mt-0.5 font-mono truncate">
-                              <Clock className="w-2.5 h-2.5 flex-shrink-0" />
-                              <span className="truncate">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
-                            </div>
-
-                            {act.venue && (
-                              <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate">
-                                <MapPin className="w-2.5 h-2.5 flex-shrink-0 text-rose-600" />
-                                <span className="truncate">{act.venue}</span>
-                              </div>
-                            )}
-
-                            {act.pax && (
-                              <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate text-indigo-900 dark:text-indigo-200">
-                                <Users className="w-2.5 h-2.5 flex-shrink-0 text-indigo-600" />
-                                <span>{act.pax} Pax</span>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="w-full mt-1 overflow-hidden">
-                            {isTagConf && (
-                              <div className="bg-red-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
-                                <AlertTriangle className="w-2.5 h-2.5" />
-                                <span>⚠️ TAG CONFLICT</span>
-                              </div>
-                            )}
-
-                            {isVenueConf && (
-                              <div className="bg-blue-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
-                                <MapPin className="w-2.5 h-2.5" />
-                                <span>⚠️ VENUE CONFLICT</span>
-                              </div>
-                            )}
-
-                            {!isTagConf && !isVenueConf && act.tags && act.tags.length > 0 && (
-                              <div className="flex flex-wrap gap-0.5 mt-1 overflow-hidden">
-                                {act.tags.map(t => (
-                                  <span key={t} className="bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 text-[9px] px-1 py-0.2 rounded font-semibold border border-slate-300 dark:border-slate-700 truncate">
-                                    {t}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          {!isReadOnly && !batchMode && (
-                            <div className="absolute top-1 right-1 opacity-0 group-hover/card:opacity-100 flex items-center space-x-0.5 bg-slate-900/80 text-white rounded p-0.5 transition no-print z-20">
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleCopyActivity(act); }}
-                                className="p-0.5 hover:text-emerald-400"
-                                title="Copy Activity"
-                              >
-                                <Copy className="w-3 h-3" />
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); openEditActivityModal(act); }}
-                                className="p-0.5 hover:text-blue-400"
-                                title="Edit Activity"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleDeleteActivity(act.id); }}
-                                className="p-0.5 hover:text-red-400"
-                                title="Delete Activity"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
-
-                          {!isReadOnly && !batchMode && (
-                            <div
-                              onMouseDown={(e) => handleMouseDown(e, act, true)}
-                              className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize hover:bg-blue-500/50 no-print"
-                              title="Drag to Resize Duration (5-min precision)"
-                            />
-                          )}
+                          {format12H(minsToTime(mins))}
                         </div>
                       );
                     })}
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
 
-        <div className={`p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-4 gap-4 no-print ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Scheduled Activities</div>
-            <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">{activities.length}</div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Duration</div>
-            <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-              {(activities.reduce((acc, a) => acc + (timeToMins(a.endTime) - timeToMins(a.startTime)), 0) / 60).toFixed(1)} hrs
+                  {/* Event Columns */}
+                  {displayedDates.map((d) => {
+                    const dayActivities = filteredActivities.filter(a => a.date === d.id);
+                    const isAutoFitLanes = autoFitLaneDayIds.includes(d.id);
+                    const layoutedActivities = computeOverlappingDayLayouts(dayActivities, tags, isAutoFitLanes);
+
+                    return (
+                      <div
+                        key={d.id}
+                        data-day-column="true"
+                        data-day-id={d.id}
+                        className={`relative border-r-[6px] border-slate-200 dark:border-slate-800 h-full group/col ${
+                          minimizedDayIds.includes(d.id) ? 'bg-slate-100/50 dark:bg-slate-950/40' : ''
+                        }`}
+                      >
+                        {/* Hourly Grid Lines */}
+                        {hourTicks.map((mins) => {
+                          const topPercent = ((mins - currentStartMins) / totalGridMins) * 100;
+                          return (
+                            <div
+                              key={mins}
+                              style={{ top: `${topPercent}%` }}
+                              className="absolute left-0 right-0 border-t border-slate-100 dark:border-slate-800/60 pointer-events-none"
+                            />
+                          );
+                        })}
+
+                        {/* Quick Add Hover Trigger */}
+                        {!isReadOnly && !batchMode && !draggingAct && (
+                          <div
+                            onClick={() => openAddActivityModal(d.id, gridStartTime)}
+                            className="absolute inset-0 bg-blue-500/0 hover:bg-blue-500/5 transition cursor-pointer flex items-center justify-center opacity-0 hover:opacity-100 no-print"
+                          >
+                            <span className="bg-blue-600 text-white text-[11px] px-2 py-1 rounded shadow font-medium flex items-center space-x-1">
+                              <Plus className="w-3 h-3" />
+                              <span>Add to {d.label}</span>
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Main Calendar Activity Event Cards (No scrollbars in main view) */}
+                        {layoutedActivities.map((act) => {
+                          const startMins = timeToMins(act.startTime);
+                          const endMins = timeToMins(act.endTime);
+
+                          if (endMins <= currentStartMins || startMins >= currentEndMins) return null;
+
+                          const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
+                          const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
+
+                          const conflicts = conflictMap.get(act.id) || { tagConflict: false, venueConflict: false };
+                          const isTagConf = conflicts.tagConflict;
+                          const isVenueConf = conflicts.venueConflict;
+                          const isSelected = selectedActIds.has(act.id);
+                          const isBeingDragged = draggingAct?.actId === act.id;
+
+                          let cardStyle = {};
+                          let cardClasses = "absolute rounded-md p-1.5 shadow-sm border transition-all text-xs overflow-hidden max-h-full flex flex-col justify-between group/card select-none break-words whitespace-normal ";
+
+                          if (!isReadOnly && !batchMode) {
+                            cardClasses += "cursor-grab active:cursor-grabbing ";
+                          }
+
+                          if (isBeingDragged) {
+                            cardClasses += "z-30 opacity-90 ring-2 ring-blue-500 shadow-xl scale-[1.02] ";
+                          }
+
+                          if (isTagConf && isVenueConf) {
+                            cardClasses += "bg-slate-950 text-white border-2 border-blue-500 ring-2 ring-rose-500 ";
+                            cardStyle = {
+                              backgroundImage: 'repeating-linear-gradient(45deg, #000, #000 10px, #fff 10px, #fff 20px)',
+                              color: '#000'
+                            };
+                          } else if (isTagConf) {
+                            cardClasses += "bg-slate-950 text-white border-slate-900 font-medium ";
+                          } else if (isVenueConf) {
+                            cardClasses += "bg-white text-slate-950 border-[3px] border-blue-600 font-medium shadow-md ";
+                          } else {
+                            const multiBg = getMultiTagBackground(act.tags, tags);
+                            cardStyle = { background: multiBg };
+                            cardClasses += "border-slate-300/70 dark:border-slate-700/70 text-slate-900 font-medium hover:shadow-md ";
+                          }
+
+                          return (
+                            <div
+                              key={act._virtualKey || act.id}
+                              style={{
+                                top: `${topPercent}%`,
+                                height: `${heightPercent}%`,
+                                left: `${act.left}%`,
+                                width: `${act.width}%`,
+                                ...cardStyle
+                              }}
+                              onMouseEnter={(e) => handleActivityMouseEnter(e, act)}
+                              onMouseLeave={handleActivityMouseLeave}
+                              onMouseDown={(e) => handleMouseDown(e, act, false)}
+                              onClick={(e) => {
+                                if (batchMode) {
+                                  e.stopPropagation();
+                                  const newSet = new Set(selectedActIds);
+                                  if (newSet.has(act.id)) newSet.delete(act.id);
+                                  else newSet.add(act.id);
+                                  setSelectedActIds(newSet);
+                                }
+                              }}
+                              className={cardClasses}
+                            >
+                              <div className="overflow-hidden w-full">
+                                {act.stemUnits && act.stemUnits.length > 0 && (
+                                  <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[9px] px-1 py-0.5 uppercase tracking-wider text-center truncate border-b border-amber-400/30 rounded-t-sm mb-1 shadow-xs">
+                                    {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
+                                  </div>
+                                )}
+
+                                <div className="flex items-start justify-between gap-1">
+                                  <div className="font-bold text-[11px] leading-tight break-words truncate">
+                                    {act.title}
+                                  </div>
+
+                                  {batchMode && (
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={() => { }}
+                                      className="rounded border-slate-400 text-blue-600 focus:ring-0 no-print flex-shrink-0"
+                                    />
+                                  )}
+                                </div>
+
+                                <div className="text-[10px] opacity-90 flex items-center space-x-1 mt-0.5 font-mono truncate">
+                                  <Clock className="w-2.5 h-2.5 flex-shrink-0" />
+                                  <span className="truncate">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
+                                </div>
+
+                                {act.venue && (
+                                  <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate">
+                                    <MapPin className="w-2.5 h-2.5 flex-shrink-0 text-rose-600" />
+                                    <span className="truncate">{act.venue}</span>
+                                  </div>
+                                )}
+
+                                {act.pax && (
+                                  <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate text-indigo-900 dark:text-indigo-200">
+                                    <Users className="w-2.5 h-2.5 flex-shrink-0 text-indigo-600" />
+                                    <span>{act.pax} Pax</span>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="w-full mt-1 overflow-hidden">
+                                {isTagConf && (
+                                  <div className="bg-red-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    <span>⚠️ TAG CONFLICT</span>
+                                  </div>
+                                )}
+
+                                {isVenueConf && (
+                                  <div className="bg-blue-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
+                                    <MapPin className="w-2.5 h-2.5" />
+                                    <span>⚠️ VENUE CONFLICT</span>
+                                  </div>
+                                )}
+
+                                {!isTagConf && !isVenueConf && act.tags && act.tags.length > 0 && (
+                                  <div className="flex flex-wrap gap-0.5 mt-1 overflow-hidden">
+                                    {act.tags.map(t => (
+                                      <span key={t} className="bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 text-[9px] px-1 py-0.2 rounded font-semibold border border-slate-300 dark:border-slate-700 truncate">
+                                        {t}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              {!isReadOnly && !batchMode && (
+                                <div className="absolute top-1 right-1 opacity-0 group-hover/card:opacity-100 flex items-center space-x-0.5 bg-slate-900/80 text-white rounded p-0.5 transition no-print z-20">
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); handleCopyActivity(act); }}
+                                    className="p-0.5 hover:text-emerald-400"
+                                    title="Copy Activity"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); openEditActivityModal(act); }}
+                                    className="p-0.5 hover:text-blue-400"
+                                    title="Edit Activity"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); handleDeleteActivity(act.id); }}
+                                    className="p-0.5 hover:text-red-400"
+                                    title="Delete Activity"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+
+                              {!isReadOnly && !batchMode && (
+                                <div
+                                  onMouseDown={(e) => handleMouseDown(e, act, true)}
+                                  className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize hover:bg-blue-500/50 no-print"
+                                  title="Drag to Resize Duration (5-min precision)"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Conflict Status</div>
-            <div className={`text-xl font-bold mt-1 ${conflictSummary.total > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
-              {conflictSummary.total > 0 ? `⚠️ ${conflictSummary.total} Issue(s)` : '✅ Clean'}
+
+            <div className={`p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-4 gap-4 no-print ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+              <div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Scheduled Activities</div>
+                <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">{activities.length}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Duration</div>
+                <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+                  {(activities.reduce((acc, a) => acc + (timeToMins(a.endTime) - timeToMins(a.startTime)), 0) / 60).toFixed(1)} hrs
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Conflict Status</div>
+                <div className={`text-xl font-bold mt-1 ${conflictSummary.total > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                  {conflictSummary.total > 0 ? `⚠️ ${conflictSummary.total} Issue(s)` : '✅ Clean'}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono">Configured Tags</div>
+                <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+                  {tags.length} Custom Tag(s)
+                </div>
+              </div>
             </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono">Configured Tags</div>
-            <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-              {tags.length} Custom Tag(s)
-            </div>
-          </div>
-        </div>
-      </main>
+          </main>
+        </>
+      )}
 
       {/* MODAL 1: Add/Edit Activity Modal */}
       {isActivityModalOpen && (
@@ -3369,7 +3893,7 @@ export default function App() {
                 <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">2. Reading Activity Cards</h3>
                 <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
                   <li>
-                    <strong>1-Second Details Popover:</strong> Hold your mouse over any event card for <strong>1 second</strong> to pop open a detailed window showing the full description, STEM organizing unit, venue location, attendee pax, and exact start and end times.
+                    <strong>1-Second Details Popover (Desktop) / Tap Card (Mobile):</strong> Hold your mouse over any event card for <strong>1 second</strong> on desktop (or tap any card on mobile) to open a detailed view showing the full description, STEM organizing unit, venue location, attendee pax, and exact start and end times.
                   </li>
                 </ul>
               </div>
