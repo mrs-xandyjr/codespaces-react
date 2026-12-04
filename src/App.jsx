@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, onSnapshot, setDoc } from "firebase/firestore";
+import { getFirestore, doc, collection, query, orderBy, onSnapshot, setDoc, deleteDoc } from "firebase/firestore";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "firebase/auth";
 import {
   Calendar, Clock, MapPin, Plus, Trash2, Edit3, Share2, Download, Upload,
   Sun, Moon, Search, Filter, CheckSquare, Square, X, AlertTriangle, Maximize2, Minimize2, RotateCcw,
   Eye, Copy, RefreshCw, Tag, Info, Check, ShieldAlert, Zap, Layers, Sparkles, Palette,
-  ChevronDown, ChevronLeft, ChevronRight, Sliders, Undo2, Redo2, Printer, GripVertical, Columns, Code, ExternalLink, BookOpen, Users, List
+  ChevronDown, ChevronLeft, ChevronRight, Sliders, Undo2, Redo2, Printer, GripVertical, Columns, Code, ExternalLink, BookOpen, Users, List, Bookmark, History, GitBranch
 } from 'lucide-react';
 
 // Firebase credentials for Cloud Synchronization
@@ -25,6 +25,7 @@ const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
 const FIREBASE_DOC_PATH = "ymsat2027";
+const MAX_SAVE_POINTS = 20;
 
 // Schedule dates from January 20 to January 27, 2027 (8 Days)
 const EVENT_DATES = [
@@ -107,6 +108,13 @@ const DEFAULT_INITIAL_ACTIVITIES = [
 
 const DEFAULT_SAVED_VENUES = ['Gymnasium / Main Stage'];
 
+// Extract sandbox ID from URL hash (e.g., #sandbox=abc123)
+function extractSandboxIdFromHash() {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.hash.match(/sandbox=([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : null;
+}
+
 // Parse comma-separated venue string into clean array of individual venues
 function parseVenues(venueStr) {
   if (!venueStr || typeof venueStr !== 'string') return [];
@@ -139,9 +147,48 @@ function format12H(timeStr) {
   return `${displayH}:${String(m).padStart(2, '0')} ${period}`;
 }
 
+// Format ISO timestamp nicely for Save Points & Sandboxes
+function formatSaveTimestamp(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const d = new Date(isoStr);
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit'
+    });
+  } catch {
+    return isoStr;
+  }
+}
+
 // Snap a minute value to nearest 5-minute increment
 function snapTo5Mins(mins) {
   return Math.round(mins / 5) * 5;
+}
+
+/**
+ * Helper for Mobile View: determines an activity's primary desktop lane rank
+ * (Grade 7 = 0, Grade 8 = 1, ..., SYP, Guests, then custom/untagged)
+ */
+function getActivityLaneRank(act) {
+  if (!act.tags || act.tags.length === 0) return { priority: 9999, customLabel: '\uffff' };
+
+  let bestPriority = 9999;
+  let bestCustomLabel = '\uffff';
+
+  act.tags.forEach(tag => {
+    const idx = TAG_ORDER_PRIORITY.indexOf(tag);
+    if (idx !== -1) {
+      if (idx < bestPriority) bestPriority = idx;
+    } else if (bestPriority === 9999 && tag.localeCompare(bestCustomLabel) < 0) {
+      bestCustomLabel = tag;
+    }
+  });
+
+  return { priority: bestPriority, customLabel: bestCustomLabel };
 }
 
 /**
@@ -185,7 +232,7 @@ function detectConflicts(activities) {
 }
 
 /**
- * Advanced SYP Sub-lane & Overlap Bumping Layout Engine
+ * Advanced SYP Sub-lane, Contiguous Merging & Non-Adjacent Linked Split Layout Engine
  */
 function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLanes = false) {
   if (!dayActivities || dayActivities.length === 0) return [];
@@ -198,43 +245,21 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     return aStart < bEnd && bStart < aEnd;
   };
 
-  const expandedActs = [];
-  dayActivities.forEach(act => {
-    const actSypTags = act.tags ? act.tags.filter(t => SYP_TAGS.includes(t)) : [];
-    if (actSypTags.length > 1) {
-      actSypTags.forEach(sypTag => {
-        expandedActs.push({
-          ...act,
-          _sypSplitTag: sypTag,
-          _virtualKey: `${act.id}__split__${sypTag}`
-        });
-      });
-    } else {
-      expandedActs.push({
-        ...act,
-        _virtualKey: act.id
-      });
-    }
-  });
-
   const regularG11G12Acts = dayActivities.filter(act => {
     const hasG11G12 = act.tags && act.tags.some(t => t === 'Grade 11' || t === 'Grade 12');
     const hasSYP = act.tags && act.tags.some(t => SYP_TAGS.includes(t));
     return hasG11G12 && !hasSYP;
   });
 
+  // Determine which SYP tags on this day are bumped into dedicated lanes due to regular G11/G12 overlap
   const bumpedSypTagsOnDay = new Set();
-  expandedActs.forEach(item => {
-    const itemSypTag = item._sypSplitTag || (item.tags ? item.tags.find(t => SYP_TAGS.includes(t)) : null);
-    if (itemSypTag) {
-      const isBumped = regularG11G12Acts.some(gAct => doTimeOverlap(item, gAct));
-      item._isBumped = isBumped;
-      if (isBumped) {
-        bumpedSypTagsOnDay.add(itemSypTag);
+  dayActivities.forEach(act => {
+    const actSypTags = act.tags ? act.tags.filter(t => SYP_TAGS.includes(t)) : [];
+    actSypTags.forEach(sypTag => {
+      if (regularG11G12Acts.some(gAct => doTimeOverlap(act, gAct))) {
+        bumpedSypTagsOnDay.add(sypTag);
       }
-    } else {
-      item._isBumped = false;
-    }
+    });
   });
 
   const sortedBumpedSypLanes = SYP_TAGS.filter(t => bumpedSypTagsOnDay.has(t));
@@ -266,9 +291,9 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     if (act.tags) act.tags.forEach(t => activeTagsOnDay.add(t));
   });
 
-  const hasNonBumpedSYP = expandedActs.some(item => {
-    const syp = item._sypSplitTag || (item.tags ? item.tags.find(t => SYP_TAGS.includes(t)) : null);
-    return syp && !item._isBumped;
+  const hasNonBumpedSYP = dayActivities.some(act => {
+    const actSypTags = act.tags ? act.tags.filter(t => SYP_TAGS.includes(t)) : [];
+    return actSypTags.some(syp => !regularG11G12Acts.some(gAct => doTimeOverlap(act, gAct)));
   });
 
   const trackWeights = allDayTracks.map(trackTag => {
@@ -313,51 +338,130 @@ function computeOverlappingDayLayouts(dayActivities, allTags = [], isAutoFitLane
     'SYP (Phys)': g11_12_left + 2 * sypSublaneWidth,
   };
 
-  return expandedActs.map(item => {
-    const tagsInItem = item.tags || [];
-    const sypTag = item._sypSplitTag || tagsInItem.find(t => SYP_TAGS.includes(t));
-
-    let left = 0;
-    let width = 100;
-
-    if (sypTag) {
-      if (item._isBumped) {
-        if (sypTag in trackIndexMap) {
-          const idx = trackIndexMap[sypTag];
-          left = trackOffsets[idx];
-          width = trackWidths[idx];
+  // Helper: Group sorted indices into contiguous runs (adjacent active lanes merge; non-adjacent split)
+  const groupContiguousIndices = (indices) => {
+    if (indices.length === 0) return [];
+    const sorted = Array.from(new Set(indices)).sort((a, b) => a - b);
+    const runs = [[sorted[0]]];
+    for (let i = 1; i < sorted.length; i++) {
+      const prevIdx = sorted[i - 1];
+      const currIdx = sorted[i];
+      let allIntermediateZero = true;
+      for (let k = prevIdx + 1; k < currIdx; k++) {
+        if (trackWeights[k] > 0) {
+          allIntermediateZero = false;
+          break;
         }
-      } else {
-        left = sypSublaneMap[sypTag] !== undefined ? sypSublaneMap[sypTag] : g11_12_left;
-        width = sypSublaneWidth;
       }
-    } else {
-      const matchingIndices = [];
-      const gradeTags = tagsInItem.filter(t => FIXED_GRADE_TAGS.includes(t));
-      const effectiveTags = gradeTags.length > 0 ? gradeTags : tagsInItem;
+      if (allIntermediateZero) {
+        runs[runs.length - 1].push(currIdx);
+      } else {
+        runs.push([currIdx]);
+      }
+    }
+    return runs;
+  };
 
-      effectiveTags.forEach(t => {
-        if (t in trackIndexMap) matchingIndices.push(trackIndexMap[t]);
-      });
+  const results = [];
 
-      if (matchingIndices.length > 0) {
-        const minIdx = Math.min(...matchingIndices);
-        const maxIdx = Math.max(...matchingIndices);
+  dayActivities.forEach(act => {
+    const tagsInItem = act.tags || [];
+    const sypTagsInAct = tagsInItem.filter(t => SYP_TAGS.includes(t));
+    const nonSypTagsInAct = tagsInItem.filter(t => !SYP_TAGS.includes(t));
 
-        left = trackOffsets[minIdx];
-        width = 0;
-        for (let k = minIdx; k <= maxIdx; k++) {
-          width += trackWidths[k];
+    const actSegments = [];
+
+    if (sypTagsInAct.length > 0) {
+      const isBumped = regularG11G12Acts.some(gAct => doTimeOverlap(act, gAct));
+      if (isBumped) {
+        const sypTrackIndices = sypTagsInAct
+          .filter(t => t in trackIndexMap)
+          .map(t => trackIndexMap[t]);
+        const runs = groupContiguousIndices(sypTrackIndices);
+        runs.forEach(run => {
+          const minIdx = run[0];
+          const maxIdx = run[run.length - 1];
+          let width = 0;
+          for (let k = minIdx; k <= maxIdx; k++) width += trackWidths[k];
+          actSegments.push({
+            left: trackOffsets[minIdx],
+            width,
+            _isBumped: true,
+            _sypSplitTag: run.map(idx => allDayTracks[idx]).join('+')
+          });
+        });
+      } else {
+        const subIndices = sypTagsInAct
+          .map(t => SYP_TAGS.indexOf(t))
+          .filter(i => i !== -1)
+          .sort((a, b) => a - b);
+
+        if (subIndices.length > 0) {
+          const subRuns = [[subIndices[0]]];
+          for (let i = 1; i < subIndices.length; i++) {
+            if (subIndices[i] === subIndices[i - 1] + 1) {
+              subRuns[subRuns.length - 1].push(subIndices[i]);
+            } else {
+              subRuns.push([subIndices[i]]);
+            }
+          }
+          subRuns.forEach(run => {
+            const firstSub = SYP_TAGS[run[0]];
+            const left = sypSublaneMap[firstSub] !== undefined ? sypSublaneMap[firstSub] : g11_12_left;
+            const width = sypSublaneWidth * run.length;
+            actSegments.push({
+              left,
+              width,
+              _isBumped: false,
+              _sypSplitTag: run.map(idx => SYP_TAGS[idx]).join('+')
+            });
+          });
         }
       }
     }
 
-    return {
-      ...item,
-      left,
-      width
-    };
+    if (nonSypTagsInAct.length > 0) {
+      const trackIndices = nonSypTagsInAct
+        .filter(t => t in trackIndexMap)
+        .map(t => trackIndexMap[t]);
+
+      if (trackIndices.length > 0) {
+        const runs = groupContiguousIndices(trackIndices);
+        runs.forEach(run => {
+          const minIdx = run[0];
+          const maxIdx = run[run.length - 1];
+          let width = 0;
+          for (let k = minIdx; k <= maxIdx; k++) width += trackWidths[k];
+          actSegments.push({
+            left: trackOffsets[minIdx],
+            width,
+            _isBumped: false
+          });
+        });
+      } else if (actSegments.length === 0) {
+        actSegments.push({ left: 0, width: 100, _isBumped: false });
+      }
+    } else if (actSegments.length === 0) {
+      actSegments.push({ left: 0, width: 100, _isBumped: false });
+    }
+
+    const isSplitGroup = actSegments.length > 1;
+    actSegments.forEach((seg, segIdx) => {
+      results.push({
+        ...act,
+        left: seg.left,
+        width: seg.width,
+        _isBumped: seg._isBumped || false,
+        _sypSplitTag: seg._sypSplitTag,
+        _isLinkedSplit: isSplitGroup,
+        _splitIndex: segIdx,
+        _splitTotal: actSegments.length,
+        _virtualKey: isSplitGroup ? `${act.id}__part__${segIdx}` : (seg._sypSplitTag ? `${act.id}__split__${seg._sypSplitTag}` : act.id)
+      });
+    });
   });
+
+  return results;
 }
 
 function getMultiTagBackground(actTags, allTags) {
@@ -378,26 +482,46 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
+  // Sandbox Mirror States
+  const [sandboxId, setSandboxId] = useState(() => extractSandboxIdFromHash());
+  const [sandboxMeta, setSandboxMeta] = useState(null);
+  const [sandboxNotFound, setSandboxNotFound] = useState(false);
+  const [sandboxesList, setSandboxesList] = useState([]);
+  const [isSandboxModalOpen, setIsSandboxModalOpen] = useState(false);
+  const [newSandboxLabel, setNewSandboxLabel] = useState('');
+  const [sandboxFeedback, setSandboxFeedback] = useState('');
+  const [editingSandboxId, setEditingSandboxId] = useState(null);
+  const [editingSandboxLabelInput, setEditingSandboxLabelInput] = useState('');
+
   const [activities, setActivities] = useState([]);
   const [tags, setTags] = useState(DEFAULT_TAGS);
   const [stemUnits, setStemUnits] = useState(DEFAULT_STEM_UNITS);
   const [savedVenues, setSavedVenues] = useState(DEFAULT_SAVED_VENUES);
+  const [savePoints, setSavePoints] = useState([]);
+
+  // Save Points Modal & Editing States
+  const [isSavePointsModalOpen, setIsSavePointsModalOpen] = useState(false);
+  const [newSavePointLabel, setNewSavePointLabel] = useState('');
+  const [editingSavePointId, setEditingSavePointId] = useState(null);
+  const [editingSavePointLabelInput, setEditingSavePointLabelInput] = useState('');
+  const [savePointFeedback, setSavePointFeedback] = useState('');
 
   const [minimizedDayIds, setMinimizedDayIds] = useState([
     '2027-01-21', '2027-01-22', '2027-01-23', '2027-01-24', '2027-01-25', '2027-01-26', '2027-01-27'
   ]);
   const [autoFitLaneDayIds, setAutoFitLaneDayIds] = useState(EVENT_DATES.map(d => d.id));
 
-  const [startDateFilter, setStartDateFilter] = useState('2027-01-21');
+  const [startDateFilter, setStartDateFilter] = useState('2027-01-20');
   const [endDateFilter, setEndDateFilter] = useState('2027-01-26');
   const [gridStartTime, setGridStartTime] = useState('07:00'); // 7:00 AM
   const [gridEndTime, setGridEndTime] = useState('17:00');   // 5:00 PM
   const [isRangeSettingsOpen, setIsRangeSettingsOpen] = useState(false);
 
-  const [gridWidthScale, setGridWidthScale] = useState(200);
+  const [gridWidthScale, setGridWidthScale] = useState(300);
   const [gridHeightScale, setGridHeightScale] = useState(100);
 
   const [hoverPopover, setHoverPopover] = useState(null);
+  const [hoveredActId, setHoveredActId] = useState(null);
   const hoverTimerRef = useRef(null);
   const popoverLeaveTimerRef = useRef(null);
 
@@ -455,6 +579,16 @@ export default function App() {
     savedVenuesRef.current = savedVenues;
   }, [savedVenues]);
 
+  const savePointsRef = useRef(savePoints);
+  useEffect(() => {
+    savePointsRef.current = savePoints;
+  }, [savePoints]);
+
+  const sandboxIdRef = useRef(sandboxId);
+  useEffect(() => {
+    sandboxIdRef.current = sandboxId;
+  }, [sandboxId]);
+
   const [syncStatus, setSyncStatus] = useState('connecting');
   const [isReadOnly, setIsReadOnly] = useState(true);
   const [readOnlyBanner, setReadOnlyBanner] = useState(false);
@@ -462,11 +596,17 @@ export default function App() {
   const [isQuickStartOpen, setIsQuickStartOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState('');
 
-  // Mobile View-Only States (strictly isolated to < 768px && isReadOnly)
+  // Permission Flags
+  const isAdmin = Boolean(currentUser);
+  const isSandboxMode = Boolean(sandboxId);
+  const canEditActivities = !isReadOnly; // True for Admin OR Sandbox recipient
+  const canEditStructure = isAdmin && !isSandboxMode; // Locks Tags, STEM Units & Save Points in Sandbox
+
+  // Mobile View-Only States (strictly isolated to < 768px && isReadOnly && !isSandboxMode)
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
-  const [mobileSelectedDay, setMobileSelectedDay] = useState('2027-01-21');
+  const [mobileSelectedDay, setMobileSelectedDay] = useState('2027-01-20');
   const [mobileViewMode, setMobileViewMode] = useState('agenda'); // 'agenda' | 'timeline'
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileSelectedActivity, setMobileSelectedActivity] = useState(null);
@@ -480,7 +620,7 @@ export default function App() {
     return () => mq.removeEventListener('change', handleChange);
   }, []);
 
-  const isMobileReadOnly = isMobileViewport && isReadOnly;
+  const isMobileReadOnly = isMobileViewport && isReadOnly && !isSandboxMode;
 
   // Automatically pick the first day that has activities on mobile if current day is empty
   useEffect(() => {
@@ -517,7 +657,7 @@ export default function App() {
 
   // Activity Form State (including Multi-Venue Chips & Custom Dropdown)
   const [formTitle, setFormTitle] = useState('');
-  const [formDate, setFormDate] = useState('2027-01-21');
+  const [formDate, setFormDate] = useState('2027-01-20');
   const [formStartTime, setFormStartTime] = useState('08:00');
   const [formEndTime, setFormEndTime] = useState('09:00');
   const [formVenues, setFormVenues] = useState([]);
@@ -543,9 +683,12 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       const hash = window.location.hash;
+      const detectedSandbox = extractSandboxIdFromHash();
       const isHashViewOnly = hash.includes('mode=view') || hash.includes('mode=readonly');
 
-      if (!user || isHashViewOnly) {
+      if (detectedSandbox) {
+        setIsReadOnly(false);
+      } else if (!user || isHashViewOnly) {
         setIsReadOnly(true);
       } else {
         setIsReadOnly(false);
@@ -603,7 +746,18 @@ export default function App() {
   useEffect(() => {
     const handleHash = () => {
       const hash = window.location.hash;
-      if (hash.includes('mode=view') || hash.includes('mode=readonly')) {
+      const detectedSandbox = extractSandboxIdFromHash();
+      setSandboxId(detectedSandbox);
+      setUndoStack([]);
+      setRedoStack([]);
+      setBatchMode(false);
+      setSelectedActIds(new Set());
+
+      if (detectedSandbox) {
+        setIsReadOnly(false);
+        setReadOnlyBanner(false);
+        setIsQuickStartOpen(false);
+      } else if (hash.includes('mode=view') || hash.includes('mode=readonly')) {
         setIsReadOnly(true);
         setReadOnlyBanner(true);
         setIsQuickStartOpen(true);
@@ -622,14 +776,33 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHash);
   }, [currentUser]);
 
+  // Subscribe to either Master Schedule (`schedules/ymsat2027`) OR Active Sandbox (`sandboxes/{sandboxId}`)
   useEffect(() => {
-    const docRef = doc(db, "schedules", FIREBASE_DOC_PATH);
+    setSyncStatus('connecting');
+    setSandboxNotFound(false);
+
+    const docRef = sandboxId
+      ? doc(db, "sandboxes", sandboxId)
+      : doc(db, "schedules", FIREBASE_DOC_PATH);
 
     const unsubscribe = onSnapshot(
       docRef,
       (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
+          setSandboxNotFound(false);
+
+          if (sandboxId) {
+            setSandboxMeta({
+              id: docSnap.id,
+              label: data.label || 'Untitled Sandbox',
+              createdAt: data.createdAt || '',
+              updatedAt: data.updatedAt || ''
+            });
+          } else {
+            setSandboxMeta(null);
+          }
+
           if (Array.isArray(data.activities)) {
             setActivities(data.activities);
             const emptyIds = EVENT_DATES
@@ -639,29 +812,36 @@ export default function App() {
           }
           if (Array.isArray(data.tags)) setTags(data.tags);
           if (Array.isArray(data.stemUnits)) setStemUnits(data.stemUnits);
+          if (!sandboxId && Array.isArray(data.savePoints)) {
+            setSavePoints(data.savePoints);
+          }
 
           if (Array.isArray(data.savedVenues)) {
             setSavedVenues(data.savedVenues);
           } else if (Array.isArray(data.activities)) {
-            // Backward compatibility: bootstrap savedVenues from existing activities
             const venueSet = new Set();
             data.activities.forEach(a => parseVenues(a.venue).forEach(v => venueSet.add(v)));
             setSavedVenues(Array.from(venueSet));
           }
 
           setSyncStatus('synced');
+        } else if (sandboxId) {
+          setSandboxNotFound(true);
+          setSyncStatus('local');
         } else if (!isReadOnly) {
           const initialData = {
             activities: DEFAULT_INITIAL_ACTIVITIES,
             tags: DEFAULT_TAGS,
             stemUnits: DEFAULT_STEM_UNITS,
             savedVenues: DEFAULT_SAVED_VENUES,
+            savePoints: [],
             createdAt: new Date().toISOString()
           };
           setDoc(docRef, initialData)
             .then(() => {
               setActivities(DEFAULT_INITIAL_ACTIVITIES);
               setSavedVenues(DEFAULT_SAVED_VENUES);
+              setSavePoints([]);
               setSyncStatus('synced');
             })
             .catch(() => setSyncStatus('local'));
@@ -670,42 +850,79 @@ export default function App() {
       (error) => {
         console.warn("Firestore subscription fallback to local cache:", error);
         setSyncStatus('local');
-        const localData = localStorage.getItem('ymsat_2027_schedule');
-        if (localData) {
-          try {
-            const parsed = JSON.parse(localData);
-            const loadedActs = parsed.activities || DEFAULT_INITIAL_ACTIVITIES;
-            setActivities(loadedActs);
-            setTags(parsed.tags || DEFAULT_TAGS);
-            setStemUnits(parsed.stemUnits || DEFAULT_STEM_UNITS);
-            if (Array.isArray(parsed.savedVenues)) {
-              setSavedVenues(parsed.savedVenues);
-            } else {
-              const venueSet = new Set();
-              loadedActs.forEach(a => parseVenues(a.venue).forEach(v => venueSet.add(v)));
-              setSavedVenues(Array.from(venueSet));
+        if (!sandboxId) {
+          const localData = localStorage.getItem('ymsat_2027_schedule');
+          if (localData) {
+            try {
+              const parsed = JSON.parse(localData);
+              const loadedActs = parsed.activities || DEFAULT_INITIAL_ACTIVITIES;
+              setActivities(loadedActs);
+              setTags(parsed.tags || DEFAULT_TAGS);
+              setStemUnits(parsed.stemUnits || DEFAULT_STEM_UNITS);
+              setSavePoints(Array.isArray(parsed.savePoints) ? parsed.savePoints : []);
+              if (Array.isArray(parsed.savedVenues)) {
+                setSavedVenues(parsed.savedVenues);
+              } else {
+                const venueSet = new Set();
+                loadedActs.forEach(a => parseVenues(a.venue).forEach(v => venueSet.add(v)));
+                setSavedVenues(Array.from(venueSet));
+              }
+            } catch (e) {
+              setActivities(DEFAULT_INITIAL_ACTIVITIES);
+              setSavedVenues(DEFAULT_SAVED_VENUES);
+              setSavePoints([]);
             }
-          } catch (e) {
+          } else {
             setActivities(DEFAULT_INITIAL_ACTIVITIES);
             setSavedVenues(DEFAULT_SAVED_VENUES);
+            setSavePoints([]);
           }
-        } else {
-          setActivities(DEFAULT_INITIAL_ACTIVITIES);
-          setSavedVenues(DEFAULT_SAVED_VENUES);
         }
       }
     );
 
     return () => unsubscribe();
-  }, [isReadOnly]);
+  }, [isReadOnly, sandboxId]);
+
+  // Admin-only listener for all generated sandboxes
+  useEffect(() => {
+    if (!isAdmin) {
+      setSandboxesList([]);
+      return;
+    }
+
+    const q = query(collection(db, "sandboxes"), orderBy("createdAt", "desc"));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map(d => ({
+          id: d.id,
+          ...d.data()
+        }));
+        setSandboxesList(list);
+      },
+      (err) => {
+        console.warn("Unable to load sandboxes list:", err);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [isAdmin]);
 
   useEffect(() => {
-    if (activities.length > 0) {
-      localStorage.setItem('ymsat_2027_schedule', JSON.stringify({ activities, tags, stemUnits, savedVenues }));
+    if (!sandboxId && (activities.length > 0 || savePoints.length > 0)) {
+      localStorage.setItem('ymsat_2027_schedule', JSON.stringify({
+        activities,
+        tags,
+        stemUnits,
+        savedVenues,
+        savePoints
+      }));
     }
-  }, [activities, tags, stemUnits, savedVenues]);
+  }, [activities, tags, stemUnits, savedVenues, savePoints, sandboxId]);
 
   const handleActivityMouseEnter = (e, act) => {
+    setHoveredActId(act.id);
     if (draggingAct || isMobileReadOnly) return;
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     if (popoverLeaveTimerRef.current) clearTimeout(popoverLeaveTimerRef.current);
@@ -732,6 +949,7 @@ export default function App() {
   };
 
   const handleActivityMouseLeave = () => {
+    setHoveredActId(null);
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
@@ -757,9 +975,12 @@ export default function App() {
     newTags = tagsRef.current,
     newStemUnits = stemUnitsRef.current,
     recordHistory = true,
-    newSavedVenues = savedVenuesRef.current
+    newSavedVenues = savedVenuesRef.current,
+    newSavePoints = savePointsRef.current
   ) => {
     if (isReadOnly) return;
+
+    const activeSandboxId = sandboxIdRef.current;
 
     if (recordHistory) {
       const snapshotToPush = dragSnapshotRef.current || {
@@ -774,19 +995,34 @@ export default function App() {
     }
 
     setActivities(newActivities);
-    setTags(newTags);
-    setStemUnits(newStemUnits);
+    if (!activeSandboxId) {
+      setTags(newTags);
+      setStemUnits(newStemUnits);
+      setSavePoints(newSavePoints);
+    }
     setSavedVenues(newSavedVenues);
 
     try {
-      const docRef = doc(db, "schedules", FIREBASE_DOC_PATH);
-      await setDoc(docRef, {
-        activities: newActivities,
-        tags: newTags,
-        stemUnits: newStemUnits,
-        savedVenues: newSavedVenues,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
+      if (activeSandboxId) {
+        // Sandbox mode: only activities & savedVenues can be modified; tags & stemUnits remain locked
+        const sandboxRef = doc(db, "sandboxes", activeSandboxId);
+        await setDoc(sandboxRef, {
+          activities: newActivities,
+          savedVenues: newSavedVenues,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      } else {
+        // Master schedule mode
+        const docRef = doc(db, "schedules", FIREBASE_DOC_PATH);
+        await setDoc(docRef, {
+          activities: newActivities,
+          tags: newTags,
+          stemUnits: newStemUnits,
+          savedVenues: newSavedVenues,
+          savePoints: newSavePoints,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      }
       setSyncStatus('synced');
     } catch (err) {
       console.warn("Failed saving to Firestore, local state preserved:", err);
@@ -794,8 +1030,268 @@ export default function App() {
     }
   };
 
+  // =========================================================================
+  // SANDBOX MIRROR MANAGEMENT (Admin Create, Inspect, Rename, Delete, Apply)
+  // =========================================================================
+  const showSandboxToast = (msg) => {
+    setSandboxFeedback(msg);
+    setTimeout(() => {
+      setSandboxFeedback('');
+    }, 3500);
+  };
+
+  const getSandboxShareUrl = (id) => {
+    if (typeof window === 'undefined') return `https://ymsat2027-sched.vercel.app/#sandbox=${id}`;
+    return `${window.location.origin}${window.location.pathname}#sandbox=${id}`;
+  };
+
+  const handleCreateSandbox = async (e) => {
+    e.preventDefault();
+    if (!isAdmin || isSandboxMode) return;
+
+    const label = newSandboxLabel.trim() || `Sandbox Copy #${sandboxesList.length + 1}`;
+    const newSandboxRef = doc(collection(db, "sandboxes"));
+    const nowIso = new Date().toISOString();
+
+    const clonedActivities = JSON.parse(JSON.stringify(activitiesRef.current));
+    const clonedTags = JSON.parse(JSON.stringify(tagsRef.current));
+    const clonedStemUnits = [...stemUnitsRef.current];
+    const clonedSavedVenues = [...savedVenuesRef.current];
+
+    try {
+      await setDoc(newSandboxRef, {
+        label,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        activities: clonedActivities,
+        tags: clonedTags,
+        stemUnits: clonedStemUnits,
+        savedVenues: clonedSavedVenues
+      });
+
+      const shareUrl = getSandboxShareUrl(newSandboxRef.id);
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl).catch(() => {});
+      }
+      setNewSandboxLabel('');
+      showSandboxToast(`Created "${label}" & copied link to clipboard!`);
+    } catch (err) {
+      console.error("Failed to create sandbox:", err);
+      alert("Could not create sandbox link. Please ensure Firestore rules allow writes to 'sandboxes'.");
+    }
+  };
+
+  const handleApplySandboxToMaster = () => {
+    if (!isAdmin || !sandboxId) return;
+
+    const label = sandboxMeta?.label || 'this sandbox';
+    setConfirmDialog({
+      title: `Apply "${label}" to Master Schedule`,
+      message: `Overwrite the MASTER schedule's activities with the ${activities.length} activity(ies) from "${label}"? (Tip: You can create a Save Point on the Master Schedule first if you want a backup.)`,
+      onConfirm: async () => {
+        try {
+          const masterRef = doc(db, "schedules", FIREBASE_DOC_PATH);
+          const clonedActivities = JSON.parse(JSON.stringify(activitiesRef.current));
+          const mergedVenues = Array.from(new Set([
+            ...savedVenuesRef.current,
+            ...clonedActivities.flatMap(a => parseVenues(a.venue))
+          ]));
+
+          await setDoc(masterRef, {
+            activities: clonedActivities,
+            savedVenues: mergedVenues,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+
+          setConfirmDialog(null);
+          window.location.hash = '';
+          alert(`Successfully applied "${label}" to the Master Schedule!`);
+        } catch (err) {
+          console.error("Failed applying sandbox to master:", err);
+          alert("Failed to apply sandbox changes to Master Schedule.");
+          setConfirmDialog(null);
+        }
+      }
+    });
+  };
+
+  const handleStartRenameSandbox = (sb) => {
+    setEditingSandboxId(sb.id);
+    setEditingSandboxLabelInput(sb.label || '');
+  };
+
+  const handleSaveRenameSandbox = async (sbId) => {
+    const trimmed = editingSandboxLabelInput.trim();
+    if (!trimmed || !isAdmin) {
+      setEditingSandboxId(null);
+      return;
+    }
+    try {
+      await setDoc(doc(db, "sandboxes", sbId), { label: trimmed }, { merge: true });
+      if (sandboxId === sbId && sandboxMeta) {
+        setSandboxMeta({ ...sandboxMeta, label: trimmed });
+      }
+      setEditingSandboxId(null);
+      showSandboxToast('Sandbox label updated');
+    } catch (err) {
+      console.warn("Failed to rename sandbox:", err);
+    }
+  };
+
+  const handleDeleteSandbox = (sb) => {
+    if (!isAdmin) return;
+    setConfirmDialog({
+      title: `Delete Sandbox "${sb.label || 'Untitled'}"`,
+      message: 'Permanently delete this sandbox mirror link? Anyone with this link will no longer be able to view or edit it. Your Master Schedule will not be affected.',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, "sandboxes", sb.id));
+          if (sandboxId === sb.id) {
+            window.location.hash = '';
+          }
+          if (editingSandboxId === sb.id) setEditingSandboxId(null);
+          setConfirmDialog(null);
+          showSandboxToast(`Deleted "${sb.label || 'Untitled'}"`);
+        } catch (err) {
+          console.warn("Failed to delete sandbox:", err);
+          setConfirmDialog(null);
+        }
+      }
+    });
+  };
+
+  // =========================================================================
+  // SAVE POINTS MANAGEMENT (Up to 20 Labeled Points, Unlimited Non-Destructive Reverts)
+  // =========================================================================
+  const showSavePointToast = (msg) => {
+    setSavePointFeedback(msg);
+    setTimeout(() => {
+      setSavePointFeedback('');
+    }, 3000);
+  };
+
+  const handleCreateSavePoint = (e) => {
+    e.preventDefault();
+    if (!canEditStructure) return;
+
+    if (savePoints.length >= MAX_SAVE_POINTS) {
+      alert(`Maximum of ${MAX_SAVE_POINTS} save points reached. Delete an older save point to create a new one.`);
+      return;
+    }
+
+    const defaultLabel = `Save Point #${savePoints.length + 1}`;
+    const finalLabel = newSavePointLabel.trim() || defaultLabel;
+
+    const clonedActivities = JSON.parse(JSON.stringify(activitiesRef.current));
+    const clonedTags = JSON.parse(JSON.stringify(tagsRef.current));
+    const clonedStemUnits = [...stemUnitsRef.current];
+    const clonedSavedVenues = [...savedVenuesRef.current];
+
+    const newPoint = {
+      id: `sp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      label: finalLabel,
+      createdAt: new Date().toISOString(),
+      activityCount: clonedActivities.length,
+      snapshot: {
+        activities: clonedActivities,
+        tags: clonedTags,
+        stemUnits: clonedStemUnits,
+        savedVenues: clonedSavedVenues
+      }
+    };
+
+    const updatedSavePoints = [newPoint, ...savePointsRef.current];
+    saveToCloud(
+      activitiesRef.current,
+      tagsRef.current,
+      stemUnitsRef.current,
+      false,
+      savedVenuesRef.current,
+      updatedSavePoints
+    );
+    setNewSavePointLabel('');
+    showSavePointToast(`Saved "${finalLabel}"!`);
+  };
+
+  const handleRevertToSavePoint = (point) => {
+    if (!canEditStructure || !point?.snapshot) return;
+
+    setConfirmDialog({
+      title: `Revert to "${point.label}"`,
+      message: `Restore the schedule state saved on ${formatSaveTimestamp(point.createdAt)} (${point.activityCount} activities)? Your save point will remain intact so you can revert to it again anytime.`,
+      onConfirm: () => {
+        const restoredActivities = JSON.parse(JSON.stringify(point.snapshot.activities || []));
+        const restoredTags = JSON.parse(JSON.stringify(point.snapshot.tags || DEFAULT_TAGS));
+        const restoredStemUnits = Array.isArray(point.snapshot.stemUnits)
+          ? [...point.snapshot.stemUnits]
+          : [...DEFAULT_STEM_UNITS];
+        const restoredSavedVenues = Array.isArray(point.snapshot.savedVenues)
+          ? [...point.snapshot.savedVenues]
+          : [...savedVenuesRef.current];
+
+        saveToCloud(
+          restoredActivities,
+          restoredTags,
+          restoredStemUnits,
+          true,
+          restoredSavedVenues,
+          savePointsRef.current
+        );
+        setConfirmDialog(null);
+        showSavePointToast(`Reverted to "${point.label}"`);
+      }
+    });
+  };
+
+  const handleStartRenameSavePoint = (point) => {
+    setEditingSavePointId(point.id);
+    setEditingSavePointLabelInput(point.label);
+  };
+
+  const handleSaveRenameSavePoint = (pointId) => {
+    const trimmed = editingSavePointLabelInput.trim();
+    if (!trimmed) {
+      setEditingSavePointId(null);
+      return;
+    }
+    const updatedSavePoints = savePointsRef.current.map(sp =>
+      sp.id === pointId ? { ...sp, label: trimmed } : sp
+    );
+    saveToCloud(
+      activitiesRef.current,
+      tagsRef.current,
+      stemUnitsRef.current,
+      false,
+      savedVenuesRef.current,
+      updatedSavePoints
+    );
+    setEditingSavePointId(null);
+    showSavePointToast('Label updated');
+  };
+
+  const handleDeleteSavePoint = (point) => {
+    setConfirmDialog({
+      title: `Delete Save Point "${point.label}"`,
+      message: 'Remove this save point permanently? Your current active schedule will not be changed.',
+      onConfirm: () => {
+        const updatedSavePoints = savePointsRef.current.filter(sp => sp.id !== point.id);
+        saveToCloud(
+          activitiesRef.current,
+          tagsRef.current,
+          stemUnitsRef.current,
+          false,
+          savedVenuesRef.current,
+          updatedSavePoints
+        );
+        if (editingSavePointId === point.id) setEditingSavePointId(null);
+        setConfirmDialog(null);
+        showSavePointToast(`Deleted "${point.label}"`);
+      }
+    });
+  };
+
   const handleCopyActivity = (actToCopy) => {
-    if (isReadOnly) return;
+    if (!canEditActivities) return;
     const newAct = {
       ...actToCopy,
       id: `act-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -805,7 +1301,7 @@ export default function App() {
   };
 
   const handleUndo = () => {
-    if (undoStack.length === 0 || isReadOnly) return;
+    if (undoStack.length === 0 || !canEditActivities) return;
 
     const previousState = undoStack[undoStack.length - 1];
     const newUndoStack = undoStack.slice(0, undoStack.length - 1);
@@ -830,7 +1326,7 @@ export default function App() {
   };
 
   const handleRedo = () => {
-    if (redoStack.length === 0 || isReadOnly) return;
+    if (redoStack.length === 0 || !canEditActivities) return;
 
     const nextState = redoStack[redoStack.length - 1];
     const newRedoStack = redoStack.slice(0, redoStack.length - 1);
@@ -856,7 +1352,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (isReadOnly) return;
+      if (!canEditActivities) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -875,10 +1371,10 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undoStack, redoStack, isReadOnly]);
+  }, [undoStack, redoStack, canEditActivities]);
 
   useEffect(() => {
-    if (!draggingAct || isReadOnly) return;
+    if (!draggingAct || !canEditActivities) return;
 
     const handleGlobalMouseMove = (e) => {
       const columnEl = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-day-column="true"]');
@@ -927,7 +1423,7 @@ export default function App() {
       window.removeEventListener('mousemove', handleGlobalMouseMove);
       window.removeEventListener('mouseup', handleGlobalMouseUp);
     };
-  }, [draggingAct, isReadOnly]);
+  }, [draggingAct, canEditActivities]);
 
   const startCreateTag = () => {
     setEditingTagId(null);
@@ -943,7 +1439,7 @@ export default function App() {
 
   const handleSaveTag = (e) => {
     e.preventDefault();
-    if (!tagNameInput.trim()) return;
+    if (!canEditStructure || !tagNameInput.trim()) return;
 
     const newName = tagNameInput.trim();
 
@@ -981,6 +1477,7 @@ export default function App() {
   };
 
   const handleDeleteTag = (tagId, tagName) => {
+    if (!canEditStructure) return;
     setConfirmDialog({
       title: `Delete Tag "${tagName}"`,
       message: `Are you sure you want to delete this tag? It will be removed from all assigned activities.`,
@@ -999,6 +1496,7 @@ export default function App() {
   };
 
   const handleTagDragStart = (e, index) => {
+    if (!canEditStructure) return;
     setDraggedTagIndex(index);
     e.dataTransfer.effectAllowed = 'move';
   };
@@ -1012,7 +1510,7 @@ export default function App() {
 
   const handleTagDrop = (e, targetIndex) => {
     e.preventDefault();
-    if (draggedTagIndex === null || draggedTagIndex === targetIndex) {
+    if (!canEditStructure || draggedTagIndex === null || draggedTagIndex === targetIndex) {
       setDraggedTagIndex(null);
       setDragOverTagIndex(null);
       return;
@@ -1028,7 +1526,7 @@ export default function App() {
   };
 
   const handleMoveStemUnit = (fromIdx, toIdx) => {
-    if (toIdx < 0 || toIdx >= stemUnits.length) return;
+    if (!canEditStructure || toIdx < 0 || toIdx >= stemUnits.length) return;
     const updated = [...stemUnits];
     const [moved] = updated.splice(fromIdx, 1);
     updated.splice(toIdx, 0, moved);
@@ -1036,6 +1534,7 @@ export default function App() {
   };
 
   const handleStemDragStart = (e, index) => {
+    if (!canEditStructure) return;
     setDraggedStemIndex(index);
     e.dataTransfer.effectAllowed = 'move';
   };
@@ -1049,7 +1548,7 @@ export default function App() {
 
   const handleStemDrop = (e, targetIndex) => {
     e.preventDefault();
-    if (draggedStemIndex === null || draggedStemIndex === targetIndex) {
+    if (!canEditStructure || draggedStemIndex === null || draggedStemIndex === targetIndex) {
       setDraggedStemIndex(null);
       setDragOverStemIndex(null);
       return;
@@ -1131,7 +1630,8 @@ export default function App() {
     saveToCloud(activities, tags, stemUnits, true, updatedSavedVenues);
   };
 
-  const openAddActivityModal = (defaultDate = '2027-01-21', defaultStart = '08:00') => {
+  const openAddActivityModal = (defaultDate = '2027-01-20', defaultStart = '08:00') => {
+    if (!canEditActivities) return;
     setEditingActivity(null);
     setFormTitle('');
     setFormDate(defaultDate);
@@ -1149,6 +1649,7 @@ export default function App() {
   };
 
   const openEditActivityModal = (act) => {
+    if (!canEditActivities) return;
     setEditingActivity(act);
     setFormTitle(act.title);
     setFormDate(act.date);
@@ -1166,7 +1667,7 @@ export default function App() {
 
   const handleSaveActivity = (e) => {
     e.preventDefault();
-    if (!formTitle.trim()) return;
+    if (!canEditActivities || !formTitle.trim()) return;
 
     const startMins = timeToMins(formStartTime);
     const endMins = timeToMins(formEndTime);
@@ -1176,7 +1677,6 @@ export default function App() {
       return;
     }
 
-    // Merge committed chips + any trailing text typed into the venue field
     const finalVenues = [...formVenues];
     if (venueInputText.trim()) {
       venueInputText
@@ -1190,7 +1690,6 @@ export default function App() {
         });
     }
 
-    // Persist new venues to savedVenues list
     const updatedSavedVenues = [...savedVenues];
     finalVenues.forEach(v => {
       if (!updatedSavedVenues.some(existing => existing.toLowerCase() === v.toLowerCase())) {
@@ -1223,6 +1722,7 @@ export default function App() {
   };
 
   const handleDeleteActivity = (actId) => {
+    if (!canEditActivities) return;
     setConfirmDialog({
       title: "Delete Activity",
       message: "Are you sure you want to delete this activity? This action will sync across all connected clients.",
@@ -1235,7 +1735,7 @@ export default function App() {
   };
 
   const handleBatchDelete = () => {
-    if (selectedActIds.size === 0) return;
+    if (!canEditActivities || selectedActIds.size === 0) return;
     setConfirmDialog({
       title: `Delete ${selectedActIds.size} Selected Activities`,
       message: `Are you sure you want to delete ${selectedActIds.size} activities in bulk?`,
@@ -1265,7 +1765,7 @@ export default function App() {
     if (popoverLeaveTimerRef.current) clearTimeout(popoverLeaveTimerRef.current);
     setHoverPopover(null);
 
-    if (isReadOnly || batchMode) return;
+    if (!canEditActivities || batchMode) return;
     e.stopPropagation();
 
     dragSnapshotRef.current = {
@@ -1315,10 +1815,26 @@ export default function App() {
     });
   }, [activities, searchQuery, selectedTagFilters, selectedStemFilters]);
 
+  // Mobile-only sorting: arranged in desktop lane order (Grade 7 earliest-to-latest, then Grade 8, Grade 9, etc.)
   const mobileDayActivities = useMemo(() => {
     return filteredActivities
       .filter(a => a.date === mobileSelectedDay)
-      .sort((a, b) => timeToMins(a.startTime) - timeToMins(b.startTime));
+      .sort((a, b) => {
+        const rankA = getActivityLaneRank(a);
+        const rankB = getActivityLaneRank(b);
+
+        if (rankA.priority !== rankB.priority) {
+          return rankA.priority - rankB.priority;
+        }
+        if (rankA.priority === 9999 && rankA.customLabel !== rankB.customLabel) {
+          return rankA.customLabel.localeCompare(rankB.customLabel);
+        }
+
+        const startDiff = timeToMins(a.startTime) - timeToMins(b.startTime);
+        if (startDiff !== 0) return startDiff;
+
+        return timeToMins(a.endTime) - timeToMins(b.endTime);
+      });
   }, [filteredActivities, mobileSelectedDay]);
 
   const activeMobileDayObj = useMemo(() => {
@@ -1339,14 +1855,12 @@ export default function App() {
     return { tagConflicts, venueConflicts, total: tagConflicts + venueConflicts };
   }, [conflictMap]);
 
-  // Alphabetically sorted list of saved venues for the dropdown
   const sortedSavedVenues = useMemo(() => {
     return [...savedVenues].sort((a, b) =>
       a.localeCompare(b, undefined, { sensitivity: 'base' })
     );
   }, [savedVenues]);
 
-  // Filtered alphabetical venues matching current input text
   const filteredDropdownVenues = useMemo(() => {
     const q = venueInputText.trim().toLowerCase();
     if (!q) return sortedSavedVenues;
@@ -1785,10 +2299,13 @@ export default function App() {
 
                       const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
                       const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
+                      const isGroupHovered = hoveredActId === act.id;
 
                       return (
                         <div
                           key={act._virtualKey || act.id}
+                          onMouseEnter={() => setHoveredActId(act.id)}
+                          onMouseLeave={() => setHoveredActId(null)}
                           onClick={() => setMobileSelectedActivity(act)}
                           style={{
                             top: `${topPercent}%`,
@@ -1797,7 +2314,13 @@ export default function App() {
                             width: `${act.width}%`,
                             background: getMultiTagBackground(act.tags, tags)
                           }}
-                          className="absolute rounded-md p-1.5 border border-slate-300/80 text-slate-900 shadow-xs overflow-hidden cursor-pointer"
+                          className={`absolute rounded-md p-1.5 border text-slate-900 shadow-xs overflow-hidden cursor-pointer transition-all ${
+                            isGroupHovered
+                              ? 'ring-2 ring-blue-500 border-blue-600 z-20 shadow-md'
+                              : act._isLinkedSplit
+                              ? 'border-dashed border-slate-700/75'
+                              : 'border-slate-300/80'
+                          }`}
                         >
                           <div className="font-bold text-[11px] leading-tight line-clamp-2">{act.title}</div>
                           <div className="text-[9px] font-mono opacity-85 truncate mt-0.5">{format12H(act.startTime)}</div>
@@ -1908,7 +2431,7 @@ export default function App() {
         </div>
       ) : (
         /* =====================================================================
-            DESKTOP VIEW & MOBILE ADMIN VIEW (100% UNTOUCHED + border-r-[6px])
+            DESKTOP VIEW, SANDBOX MIRROR VIEW & ADMIN VIEW
            ===================================================================== */
         <>
           {/* Hover Activity Details Popover Card */}
@@ -1932,7 +2455,7 @@ export default function App() {
                   <Info className="w-4 h-4 flex-shrink-0" />
                   <span>Activity Overview</span>
                 </div>
-                {!isReadOnly && (
+                {canEditActivities && (
                   <div className="flex items-center space-x-1">
                     <button
                       onClick={(e) => {
@@ -2021,8 +2544,51 @@ export default function App() {
             </div>
           )}
 
+          {/* Sandbox Mirror Banner (Shown whenever #sandbox=<id> is active) */}
+          {isSandboxMode && (
+            <div className="bg-amber-100 border-b border-amber-300 text-amber-950 font-medium px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm no-print text-xs sm:text-sm">
+              <div className="flex items-center space-x-2">
+                <span className="px-2 py-0.5 bg-amber-600 text-white font-black rounded text-[11px] uppercase tracking-wider flex items-center space-x-1">
+                  <GitBranch className="w-3 h-3" />
+                  <span>Sandbox Copy</span>
+                </span>
+                <span>
+                  {sandboxNotFound ? (
+                    <strong className="text-red-700">⚠️ This sandbox link was not found or has been deleted by the admin.</strong>
+                  ) : (
+                    <>
+                      Editing <strong>{sandboxMeta?.label || 'Sandbox Mirror'}</strong> — Your changes are saved automatically to this isolated copy and <strong>do not</strong> affect the master calendar. (Tags & STEM Units are locked.)
+                    </>
+                  )}
+                </span>
+              </div>
+
+              {/* Admin-only controls when inspecting a sandbox */}
+              {isAdmin && (
+                <div className="flex items-center space-x-2 ml-auto">
+                  {!sandboxNotFound && (
+                    <button
+                      onClick={handleApplySandboxToMaster}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 shadow-sm"
+                      title="Overwrite Master Schedule activities with this sandbox's activities"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Apply Sandbox to Master Schedule</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => { window.location.hash = ''; }}
+                    className="bg-white hover:bg-amber-50 border border-amber-400 text-amber-950 px-3 py-1 rounded-lg text-xs font-bold transition shadow-xs"
+                  >
+                    Exit to Master
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Read-Only Mode Banner */}
-          {readOnlyBanner && (
+          {readOnlyBanner && !isSandboxMode && (
             <div className="bg-amber-500 text-slate-950 font-semibold px-4 py-2 flex flex-wrap items-center justify-between gap-2 shadow-md no-print text-xs sm:text-sm">
               <div className="flex items-center space-x-2">
                 <Eye className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse flex-shrink-0" />
@@ -2061,7 +2627,7 @@ export default function App() {
                   {syncStatus === 'synced' && (
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
                       <span className="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                      🟢 Live Cloud Sync Active
+                      🟢 {isSandboxMode ? 'Sandbox Cloud Sync' : 'Live Cloud Sync Active'}
                     </span>
                   )}
                   {syncStatus === 'local' && (
@@ -2079,7 +2645,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {currentUser ? (
                   <button
                     onClick={handleAdminLogout}
@@ -2098,7 +2664,7 @@ export default function App() {
                   </button>
                 )}
 
-                {!isReadOnly && (
+                {canEditActivities && (
                   <>
                     <div className="flex items-center space-x-1 border-r pr-2 border-slate-200 dark:border-slate-800">
                       <button
@@ -2127,6 +2693,25 @@ export default function App() {
                       </button>
                     </div>
 
+                    {canEditStructure && (
+                      <button
+                        onClick={() => {
+                          setNewSavePointLabel('');
+                          setEditingSavePointId(null);
+                          setIsSavePointsModalOpen(true);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1.5 shadow-xs ${
+                          darkMode
+                            ? 'border-amber-700/70 bg-amber-950/50 hover:bg-amber-900/60 text-amber-300'
+                            : 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                        }`}
+                        title="Create and manage labeled save points (up to 20) with unlimited reverts"
+                      >
+                        <Bookmark className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Save Points ({savePoints.length}/{MAX_SAVE_POINTS})</span>
+                      </button>
+                    )}
+
                     <button
                       onClick={() => openAddActivityModal(startDateFilter)}
                       className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shadow-sm transition flex items-center space-x-1.5"
@@ -2135,6 +2720,25 @@ export default function App() {
                       <span>Add Activity</span>
                     </button>
                   </>
+                )}
+
+                {isAdmin && (
+                  <button
+                    onClick={() => {
+                      setNewSandboxLabel('');
+                      setEditingSandboxId(null);
+                      setIsSandboxModalOpen(true);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1.5 shadow-xs ${
+                      darkMode
+                        ? 'border-purple-700/70 bg-purple-950/50 hover:bg-purple-900/60 text-purple-300'
+                        : 'border-purple-300 bg-purple-50 hover:bg-purple-100 text-purple-800'
+                    }`}
+                    title="Generate and inspect editable sandbox mirror links"
+                  >
+                    <GitBranch className="w-3.5 h-3.5 text-purple-500" />
+                    <span>Sandbox Links ({sandboxesList.length})</span>
+                  </button>
                 )}
 
                 <button
@@ -2146,16 +2750,18 @@ export default function App() {
                   <span>Print Schedule</span>
                 </button>
 
-                <button
-                  onClick={() => setIsShareModalOpen(true)}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition flex items-center space-x-1.5 ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
-                  title="Generate Live Read-Only Share URL or Embed Snippet"
-                >
-                  <Share2 className="w-4 h-4 text-indigo-500" />
-                  <span>Share Link</span>
-                </button>
+                {!isSandboxMode && (
+                  <button
+                    onClick={() => setIsShareModalOpen(true)}
+                    className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition flex items-center space-x-1.5 ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200' : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
+                    title="Generate Live Read-Only Share URL or Embed Snippet"
+                  >
+                    <Share2 className="w-4 h-4 text-indigo-500" />
+                    <span>Share Link</span>
+                  </button>
+                )}
 
-                {!isReadOnly && (
+                {canEditStructure && (
                   <button
                     onClick={() => setIsSettingsOpen(true)}
                     className={`p-2 rounded-lg border transition ${darkMode ? 'border-slate-700 bg-slate-800 hover:bg-slate-700' : 'border-slate-300 bg-white hover:bg-slate-50'}`}
@@ -2178,7 +2784,9 @@ export default function App() {
 
           {/* Print Header */}
           <div className="hidden print-header-banner p-4 border-b-2 border-slate-900 mb-4 text-slate-900">
-            <h1 className="text-2xl font-bold tracking-tight">YMSAT 2027 Schedule Planner</h1>
+            <h1 className="text-2xl font-bold tracking-tight">
+              YMSAT 2027 Schedule Planner {isSandboxMode ? `— Sandbox: ${sandboxMeta?.label}` : ''}
+            </h1>
             <p className="text-sm font-semibold text-slate-700 mt-0.5">
               Date Range: {EVENT_DATES.find(d => d.id === startDateFilter)?.label} to {EVENT_DATES.find(d => d.id === endDateFilter)?.label} ({format12H(gridStartTime)} – {format12H(gridEndTime)})
             </p>
@@ -2235,11 +2843,11 @@ export default function App() {
                     />
                   </div>
 
-                  {(gridWidthScale !== 200 || gridHeightScale !== 100) && (
+                  {(gridWidthScale !== 300 || gridHeightScale !== 100) && (
                     <button
-                      onClick={() => { setGridWidthScale(200); setGridHeightScale(100); }}
+                      onClick={() => { setGridWidthScale(300); setGridHeightScale(100); }}
                       className="text-[10px] text-blue-500 hover:underline font-bold pl-1"
-                      title="Reset Grid Dimensions to Default (200% W, 100% H)"
+                      title="Reset Grid Dimensions to Default (300% W, 100% H)"
                     >
                       Reset
                     </button>
@@ -2438,7 +3046,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      {!isReadOnly && (
+                      {canEditStructure && (
                         <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800">
                           <button
                             onClick={() => {
@@ -2457,7 +3065,7 @@ export default function App() {
                   )}
                 </div>
 
-                {!isReadOnly && (
+                {canEditStructure && (
                   <button
                     onClick={() => {
                       startCreateTag();
@@ -2472,7 +3080,7 @@ export default function App() {
                 )}
               </div>
 
-              {!isReadOnly && (
+              {canEditActivities && (
                 <div className="flex items-center space-x-2 border-l pl-3 border-slate-300 dark:border-slate-700">
                   <button
                     onClick={() => {
@@ -2717,7 +3325,7 @@ export default function App() {
                         })}
 
                         {/* Quick Add Hover Trigger */}
-                        {!isReadOnly && !batchMode && !draggingAct && (
+                        {canEditActivities && !batchMode && !draggingAct && (
                           <div
                             onClick={() => openAddActivityModal(d.id, gridStartTime)}
                             className="absolute inset-0 bg-blue-500/0 hover:bg-blue-500/5 transition cursor-pointer flex items-center justify-center opacity-0 hover:opacity-100 no-print"
@@ -2729,7 +3337,7 @@ export default function App() {
                           </div>
                         )}
 
-                        {/* Main Calendar Activity Event Cards (No scrollbars in main view) */}
+                        {/* Main Calendar Activity Event Cards */}
                         {layoutedActivities.map((act) => {
                           const startMins = timeToMins(act.startTime);
                           const endMins = timeToMins(act.endTime);
@@ -2744,16 +3352,23 @@ export default function App() {
                           const isVenueConf = conflicts.venueConflict;
                           const isSelected = selectedActIds.has(act.id);
                           const isBeingDragged = draggingAct?.actId === act.id;
+                          const isGroupHovered = hoveredActId === act.id;
 
                           let cardStyle = {};
                           let cardClasses = "absolute rounded-md p-1.5 shadow-sm border transition-all text-xs overflow-hidden max-h-full flex flex-col justify-between group/card select-none break-words whitespace-normal ";
 
-                          if (!isReadOnly && !batchMode) {
+                          if (canEditActivities && !batchMode) {
                             cardClasses += "cursor-grab active:cursor-grabbing ";
                           }
 
                           if (isBeingDragged) {
                             cardClasses += "z-30 opacity-90 ring-2 ring-blue-500 shadow-xl scale-[1.02] ";
+                          } else if (isGroupHovered) {
+                            cardClasses += "z-20 ring-2 ring-blue-500/80 shadow-md ";
+                          }
+
+                          if (isSelected && batchMode) {
+                            cardClasses += "ring-2 ring-indigo-600 z-20 ";
                           }
 
                           if (isTagConf && isVenueConf) {
@@ -2769,7 +3384,9 @@ export default function App() {
                           } else {
                             const multiBg = getMultiTagBackground(act.tags, tags);
                             cardStyle = { background: multiBg };
-                            cardClasses += "border-slate-300/70 dark:border-slate-700/70 text-slate-900 font-medium hover:shadow-md ";
+                            cardClasses += act._isLinkedSplit
+                              ? "border-dashed border-slate-700/75 dark:border-slate-300/75 text-slate-900 font-medium hover:shadow-md "
+                              : "border-slate-300/70 dark:border-slate-700/70 text-slate-900 font-medium hover:shadow-md ";
                           }
 
                           return (
@@ -2864,7 +3481,7 @@ export default function App() {
                                 )}
                               </div>
 
-                              {!isReadOnly && !batchMode && (
+                              {canEditActivities && !batchMode && (
                                 <div className="absolute top-1 right-1 opacity-0 group-hover/card:opacity-100 flex items-center space-x-0.5 bg-slate-900/80 text-white rounded p-0.5 transition no-print z-20">
                                   <button
                                     onClick={(e) => { e.stopPropagation(); handleCopyActivity(act); }}
@@ -2890,7 +3507,7 @@ export default function App() {
                                 </div>
                               )}
 
-                              {!isReadOnly && !batchMode && (
+                              {canEditActivities && !batchMode && (
                                 <div
                                   onMouseDown={(e) => handleMouseDown(e, act, true)}
                                   className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize hover:bg-blue-500/50 no-print"
@@ -2925,9 +3542,11 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono">Configured Tags</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono">
+                  {isSandboxMode ? 'Active Mode' : 'Saved Checkpoints'}
+                </div>
                 <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-                  {tags.length} Custom Tag(s)
+                  {isSandboxMode ? 'Isolated Sandbox' : `${savePoints.length} / ${MAX_SAVE_POINTS} Save Point(s)`}
                 </div>
               </div>
             </div>
@@ -2967,7 +3586,7 @@ export default function App() {
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
                     STEM Unit In-Charge
                   </label>
-                  {!isReadOnly && (
+                  {canEditStructure && (
                     <button
                       type="button"
                       onClick={() => {
@@ -3149,14 +3768,16 @@ export default function App() {
                                 {isAlreadyAdded && <Check className="w-3 h-3 text-emerald-500 flex-shrink-0" />}
                                 <span className="truncate">{venueOption}</span>
                               </div>
-                              <button
-                                type="button"
-                                onClick={(e) => handleDeleteSavedVenue(e, venueOption)}
-                                className="p-1 rounded text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition flex-shrink-0"
-                                title={`Delete "${venueOption}" from saved venues list`}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {canEditStructure && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteSavedVenue(e, venueOption)}
+                                  className="p-1 rounded text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition flex-shrink-0"
+                                  title={`Delete "${venueOption}" from saved venues list`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           );
                         })
@@ -3184,17 +3805,19 @@ export default function App() {
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">Grade Level / Event Tags</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      startCreateTag();
-                      setIsTagModalOpen(true);
-                    }}
-                    className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center space-x-1 font-semibold"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>+ Add / Edit Tags</span>
-                  </button>
+                  {canEditStructure && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        startCreateTag();
+                        setIsTagModalOpen(true);
+                      }}
+                      className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center space-x-1 font-semibold"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>+ Add / Edit Tags</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -3234,7 +3857,7 @@ export default function App() {
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
-                {!isReadOnly && editingActivity ? (
+                {canEditActivities && editingActivity ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -3269,8 +3892,8 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 2: Manage Tags & STEM Units Modal */}
-      {isTagModalOpen && (
+      {/* MODAL 2: Manage Tags & STEM Units Modal (Admin & Master Schedule Only) */}
+      {isTagModalOpen && canEditStructure && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-lg rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] overflow-y-auto ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
@@ -3592,7 +4215,7 @@ export default function App() {
                     );
                   })}
 
-                  {!isReadOnly && !batchMode && !draggingAct && (
+                  {canEditActivities && !batchMode && !draggingAct && (
                     <div
                       onClick={() => openAddActivityModal(expandedDay, gridStartTime)}
                       className="absolute inset-0 bg-blue-500/0 hover:bg-blue-500/5 transition cursor-pointer flex items-center justify-center opacity-0 hover:opacity-100 no-print z-0"
@@ -3620,14 +4243,20 @@ export default function App() {
 
                     const multiBg = getMultiTagBackground(act.tags, tags);
                     const isBeingDragged = draggingAct?.actId === act.id;
+                    const isGroupHovered = hoveredActId === act.id;
 
-                    let cardClasses = "absolute rounded-lg p-2.5 sm:p-3 border border-slate-300 shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none overflow-y-auto overflow-x-hidden max-h-full break-words whitespace-normal ";
-                    if (!isReadOnly && !batchMode) {
+                    let cardClasses = "absolute rounded-lg p-2.5 sm:p-3 border shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none overflow-y-auto overflow-x-hidden max-h-full break-words whitespace-normal ";
+                    if (canEditActivities && !batchMode) {
                       cardClasses += "cursor-grab active:cursor-grabbing ";
                     }
                     if (isBeingDragged) {
                       cardClasses += "z-30 opacity-90 ring-2 ring-blue-500 shadow-2xl scale-[1.01] ";
+                    } else if (isGroupHovered) {
+                      cardClasses += "z-20 ring-2 ring-blue-500/80 shadow-xl ";
                     }
+                    cardClasses += act._isLinkedSplit
+                      ? "border-dashed border-slate-700/80 "
+                      : "border-slate-300 ";
 
                     return (
                       <div
@@ -3639,24 +4268,24 @@ export default function App() {
                           width: `${act.width}%`,
                           background: multiBg
                         }}
+                        onMouseEnter={() => setHoveredActId(act.id)}
+                        onMouseLeave={() => setHoveredActId(null)}
                         onMouseDown={(e) => handleMouseDown(e, act, false)}
                         className={cardClasses}
                       >
                         <div onMouseDown={(e) => e.stopPropagation()} className="overflow-auto w-full flex-1 min-h-0">
-                          {/* Suppress STEM header badge on short duration (<= 45 mins) to prioritize title */}
                           {act.stemUnits && act.stemUnits.length > 0 && durationMins > 45 && (
                             <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[10px] px-2 py-0.5 uppercase tracking-wider text-center break-words border-b border-amber-400/30 rounded-t-md mb-1 shadow-xs">
                               {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
                             </div>
                           )}
 
-                          {/* Activity Title (Top Priority) */}
                           <div className="flex items-start justify-between gap-1">
                             <div className="font-bold text-xs sm:text-sm leading-snug break-words text-slate-900 dark:text-slate-900">
                               {act.title}
                             </div>
 
-                            {!isReadOnly && !batchMode && (
+                            {canEditActivities && !batchMode && (
                               <div className="opacity-0 group-hover/daycard:opacity-100 flex items-center space-x-1 bg-slate-900/80 text-white rounded p-1 transition no-print z-20 flex-shrink-0">
                                 <button
                                   onClick={(e) => { e.stopPropagation(); handleCopyActivity(act); }}
@@ -3712,7 +4341,6 @@ export default function App() {
                           )}
                         </div>
 
-                        {/* Prioritize Activity Title over Tag pills on short allotment (duration <= 45 mins) */}
                         {act.tags && act.tags.length > 0 && durationMins > 45 && (
                           <div onMouseDown={(e) => e.stopPropagation()} className="w-full mt-1.5 flex-shrink-0">
                             <div className="flex flex-wrap gap-1">
@@ -3725,7 +4353,7 @@ export default function App() {
                           </div>
                         )}
 
-                        {!isReadOnly && !batchMode && (
+                        {canEditActivities && !batchMode && (
                           <div
                             onMouseDown={(e) => handleMouseDown(e, act, true)}
                             className="absolute bottom-0 left-0 right-0 h-2.5 cursor-ns-resize hover:bg-blue-600/60 rounded-b-lg no-print"
@@ -3922,8 +4550,8 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 6: Settings & Data Management Modal */}
-      {isSettingsOpen && (
+      {/* MODAL 6: Settings & Data Management Modal (Admin & Master Schedule Only) */}
+      {isSettingsOpen && canEditStructure && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-md rounded-2xl border shadow-2xl p-6 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
@@ -3942,7 +4570,7 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => {
-                      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({ activities, tags, stemUnits, savedVenues }, null, 2));
+                      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({ activities, tags, stemUnits, savedVenues, savePoints }, null, 2));
                       const downloadAnchor = document.createElement('a');
                       downloadAnchor.setAttribute("href", dataStr);
                       downloadAnchor.setAttribute("download", `ymsat_2027_schedule_backup.json`);
@@ -3976,7 +4604,8 @@ export default function App() {
                                   parsed.tags || tags,
                                   parsed.stemUnits || stemUnits,
                                   true,
-                                  Array.isArray(parsed.savedVenues) ? parsed.savedVenues : savedVenues
+                                  Array.isArray(parsed.savedVenues) ? parsed.savedVenues : savedVenues,
+                                  Array.isArray(parsed.savePoints) ? parsed.savePoints.slice(0, MAX_SAVE_POINTS) : savePoints
                                 );
                                 setIsSettingsOpen(false);
                                 alert("Schedule backup successfully imported!");
@@ -4000,7 +4629,7 @@ export default function App() {
                       title: "Reset Schedule Data",
                       message: "Are you sure you want to restore default Opening Program activity, tags, and STEM units?",
                       onConfirm: () => {
-                        saveToCloud(DEFAULT_INITIAL_ACTIVITIES, DEFAULT_TAGS, DEFAULT_STEM_UNITS, true, DEFAULT_SAVED_VENUES);
+                        saveToCloud(DEFAULT_INITIAL_ACTIVITIES, DEFAULT_TAGS, DEFAULT_STEM_UNITS, true, DEFAULT_SAVED_VENUES, savePoints);
                         setIsSettingsOpen(false);
                         setConfirmDialog(null);
                       }
@@ -4018,7 +4647,7 @@ export default function App() {
 
       {/* MODAL 7: Confirmation Dialog */}
       {confirmDialog && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+        <div className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-sm rounded-2xl border shadow-2xl p-5 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             <div className="flex items-center space-x-2 text-amber-500 mb-2">
               <ShieldAlert className="w-6 h-6" />
@@ -4096,9 +4725,492 @@ export default function App() {
         </div>
       )}
 
+      {/* MODAL 9: Labeled Save Points Modal (Admin & Master Schedule Only) */}
+      {isSavePointsModalOpen && canEditStructure && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className={`w-full max-w-xl rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+            {/* Header */}
+            <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
+              <div className="flex items-center space-x-2.5">
+                <div className="bg-amber-500/15 p-2 rounded-xl text-amber-500">
+                  <Bookmark className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold flex items-center space-x-2">
+                    <span>Schedule Save Points</span>
+                    <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                      {savePoints.length} / {MAX_SAVE_POINTS}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Bookmark snapshots of your schedule and revert to any point unlimited times.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setIsSavePointsModalOpen(false);
+                  setEditingSavePointId(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Feedback Banner */}
+            {savePointFeedback && (
+              <div className="mt-3 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center space-x-2">
+                <Check className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                <span>{savePointFeedback}</span>
+              </div>
+            )}
+
+            {/* Create New Save Point Form */}
+            <form
+              onSubmit={handleCreateSavePoint}
+              className={`mt-4 p-3.5 rounded-xl border space-y-2.5 ${
+                darkMode
+                  ? 'bg-slate-950/70 border-amber-900/40'
+                  : 'bg-amber-50/60 border-amber-200'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-bold text-amber-700 dark:text-amber-300">
+                <span>Create New Save Point</span>
+                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                  Captures {activities.length} activities & {tags.length} tags
+                </span>
+              </div>
+
+              <div className="flex items-center space-x-2">
+                <input
+                  type="text"
+                  maxLength={60}
+                  disabled={savePoints.length >= MAX_SAVE_POINTS}
+                  placeholder={
+                    savePoints.length >= MAX_SAVE_POINTS
+                      ? 'Limit of 20 save points reached — delete one below first'
+                      : `Label (e.g., "Draft v1 - Before SYP Split", "Approved Final")`
+                  }
+                  value={newSavePointLabel}
+                  onChange={(e) => setNewSavePointLabel(e.target.value)}
+                  className={`flex-1 px-3 py-2 text-xs rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none disabled:opacity-50 ${
+                    darkMode
+                      ? 'bg-slate-900 border-slate-700 text-slate-100'
+                      : 'bg-white border-slate-300 text-slate-800'
+                  }`}
+                />
+                <button
+                  type="submit"
+                  disabled={savePoints.length >= MAX_SAVE_POINTS}
+                  className="bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Save Snapshot</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Saved Checkpoints List */}
+            <div className="mt-4 flex-1 overflow-y-auto space-y-2 pr-1 min-h-[160px]">
+              {savePoints.length === 0 ? (
+                <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-slate-300 text-slate-500'}`}>
+                  <History className="w-7 h-7 mx-auto opacity-50" />
+                  <div className="text-xs font-bold">No Save Points Yet</div>
+                  <p className="text-[11px] opacity-80">
+                    Enter a label above and click <strong>Save Snapshot</strong> to preserve your current schedule state.
+                  </p>
+                </div>
+              ) : (
+                savePoints.map((point, idx) => {
+                  const isEditingThis = editingSavePointId === point.id;
+                  return (
+                    <div
+                      key={point.id}
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition ${
+                        darkMode
+                          ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        {isEditingThis ? (
+                          <div className="flex items-center space-x-1.5">
+                            <input
+                              type="text"
+                              autoFocus
+                              maxLength={60}
+                              value={editingSavePointLabelInput}
+                              onChange={(e) => setEditingSavePointLabelInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveRenameSavePoint(point.id);
+                                } else if (e.key === 'Escape') {
+                                  setEditingSavePointId(null);
+                                }
+                              }}
+                              className={`flex-1 px-2.5 py-1 text-xs font-semibold rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                                darkMode
+                                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                                  : 'bg-white border-slate-300 text-slate-800'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveRenameSavePoint(point.id)}
+                              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+                              title="Save Label"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSavePointId(null)}
+                              className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              title="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center space-x-2">
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold flex-shrink-0">
+                              #{savePoints.length - idx}
+                            </span>
+                            <span className="font-bold text-xs sm:text-sm truncate text-slate-900 dark:text-slate-100">
+                              {point.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleStartRenameSavePoint(point)}
+                              className="p-1 rounded text-slate-400 hover:text-amber-500 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex-shrink-0"
+                              title="Rename Save Point"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span>{formatSaveTimestamp(point.createdAt)}</span>
+                          <span>•</span>
+                          <span>{point.activityCount ?? point.snapshot?.activities?.length ?? 0} activities</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5 flex-shrink-0 self-end sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => handleRevertToSavePoint(point)}
+                          className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
+                          title="Revert schedule to this save point (non-destructive — can be used unlimited times)"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Revert</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSavePoint(point)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
+                          title="Delete Save Point"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between mt-5 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <span className="text-[11px] text-slate-400">
+                Reverting never deletes a save point — switch versions freely.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSavePointsModalOpen(false);
+                  setEditingSavePointId(null);
+                }}
+                className="bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 px-4 py-1.5 rounded-lg text-xs font-bold shadow transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 10: Admin Shared Sandboxes Manager Modal */}
+      {isSandboxModalOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className={`w-full max-w-xl rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+            {/* Header */}
+            <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
+              <div className="flex items-center space-x-2.5">
+                <div className="bg-purple-500/15 p-2 rounded-xl text-purple-500">
+                  <GitBranch className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold flex items-center space-x-2">
+                    <span>Shared Sandbox Links</span>
+                    <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-300 border border-purple-500/30">
+                      {sandboxesList.length}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Share isolated editable mirrors without giving admin access. Inspect edits or apply them to Master.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setIsSandboxModalOpen(false);
+                  setEditingSandboxId(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Feedback Banner */}
+            {sandboxFeedback && (
+              <div className="mt-3 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center space-x-2">
+                <Check className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                <span>{sandboxFeedback}</span>
+              </div>
+            )}
+
+            {/* Create New Sandbox Link Form (Only from Master Schedule) */}
+            {!isSandboxMode ? (
+              <form
+                onSubmit={handleCreateSandbox}
+                className={`mt-4 p-3.5 rounded-xl border space-y-2.5 ${
+                  darkMode
+                    ? 'bg-slate-950/70 border-purple-900/40'
+                    : 'bg-purple-50/60 border-purple-200'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-purple-700 dark:text-purple-300">
+                  <span>Generate New Editable Sandbox Link</span>
+                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                    Clones current {activities.length} activities
+                  </span>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="text"
+                    required
+                    maxLength={60}
+                    placeholder='Recipient / Purpose (e.g., "CHEM Unit Draft", "Sir Reyes Review")'
+                    value={newSandboxLabel}
+                    onChange={(e) => setNewSandboxLabel(e.target.value)}
+                    className={`flex-1 px-3 py-2 text-xs rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
+                      darkMode
+                        ? 'bg-slate-900 border-slate-700 text-slate-100'
+                        : 'bg-white border-slate-300 text-slate-800'
+                    }`}
+                  />
+                  <button
+                    type="submit"
+                    className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Generate Link</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between gap-2">
+                <span>You are currently inspecting a sandbox. Exit to the Master Schedule to generate a new link.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.hash = '';
+                    setIsSandboxModalOpen(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-xs flex-shrink-0"
+                >
+                  Exit to Master
+                </button>
+              </div>
+            )}
+
+            {/* List of All Generated Sandboxes */}
+            <div className="mt-4 flex-1 overflow-y-auto space-y-2 pr-1 min-h-[160px]">
+              {sandboxesList.length === 0 ? (
+                <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-slate-300 text-slate-500'}`}>
+                  <GitBranch className="w-7 h-7 mx-auto opacity-50" />
+                  <div className="text-xs font-bold">No Sandbox Links Generated Yet</div>
+                  <p className="text-[11px] opacity-80">
+                    Enter a label above and click <strong>Generate Link</strong> to create an isolated copy for a collaborator.
+                  </p>
+                </div>
+              ) : (
+                sandboxesList.map((sb) => {
+                  const isEditingThis = editingSandboxId === sb.id;
+                  const isCurrentlyViewing = sandboxId === sb.id;
+                  const sbUrl = getSandboxShareUrl(sb.id);
+
+                  return (
+                    <div
+                      key={sb.id}
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition ${
+                        isCurrentlyViewing
+                          ? 'border-purple-500 bg-purple-500/10'
+                          : darkMode
+                          ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        {isEditingThis ? (
+                          <div className="flex items-center space-x-1.5">
+                            <input
+                              type="text"
+                              autoFocus
+                              maxLength={60}
+                              value={editingSandboxLabelInput}
+                              onChange={(e) => setEditingSandboxLabelInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveRenameSandbox(sb.id);
+                                } else if (e.key === 'Escape') {
+                                  setEditingSandboxId(null);
+                                }
+                              }}
+                              className={`flex-1 px-2.5 py-1 text-xs font-semibold rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
+                                darkMode
+                                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                                  : 'bg-white border-slate-300 text-slate-800'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveRenameSandbox(sb.id)}
+                              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+                              title="Save Label"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSandboxId(null)}
+                              className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              title="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center space-x-2">
+                            <span className="font-bold text-xs sm:text-sm truncate text-slate-900 dark:text-slate-100">
+                              {sb.label || 'Untitled Sandbox'}
+                            </span>
+                            {isCurrentlyViewing && (
+                              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-purple-600 text-white flex-shrink-0">
+                                Active
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleStartRenameSandbox(sb)}
+                              className="p-1 rounded text-slate-400 hover:text-purple-500 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex-shrink-0"
+                              title="Rename Sandbox"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span>Created: {formatSaveTimestamp(sb.createdAt)}</span>
+                          {sb.updatedAt && (
+                            <>
+                              <span>•</span>
+                              <span>Updated: {formatSaveTimestamp(sb.updatedAt)}</span>
+                            </>
+                          )}
+                          <span>•</span>
+                          <span>{Array.isArray(sb.activities) ? sb.activities.length : 0} acts</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5 flex-shrink-0 self-end sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(sbUrl);
+                            showSandboxToast(`Copied link for "${sb.label || 'Sandbox'}"!`);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1 ${
+                            darkMode
+                              ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                              : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                          }`}
+                          title="Copy Shareable Sandbox URL"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-purple-500" />
+                          <span>Copy Link</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.location.hash = `sandbox=${sb.id}`;
+                            setIsSandboxModalOpen(false);
+                          }}
+                          className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
+                          title="Open this sandbox in the calendar editor to inspect changes or apply to Master"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Inspect</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSandbox(sb)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
+                          title="Delete Sandbox Link"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between mt-5 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <span className="text-[11px] text-slate-400">
+                Inspect any sandbox to apply its schedule back to Master.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSandboxModalOpen(false);
+                  setEditingSandboxId(null);
+                }}
+                className="bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 px-4 py-1.5 rounded-lg text-xs font-bold shadow transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Footer */}
-      <footer className="py-4 text-center text-xs text-slate-400 border-t border-slate-200 dark:border-slate-800 mt-auto no-print">
-        YMSAT 2027 Schedule Planner • Powered by Firebase Firestore Real-Time Sync
+      <footer className={`border-t py-3 px-4 text-center text-xs text-slate-400 no-print ${darkMode ? 'bg-slate-950 border-slate-900' : 'bg-slate-50 border-slate-200'}`}>
+        YMSAT 2027 Interactive Schedule Planner • Real-time Multi-Client Sync Enabled • Powered by Firebase
       </footer>
     </div>
   );
