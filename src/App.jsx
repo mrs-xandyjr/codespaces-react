@@ -169,11 +169,29 @@ function snapTo5Mins(mins) {
   return Math.round(mins / 5) * 5;
 }
 
-// Adaptive title font sizing allowing smaller sizes (down to 8px) for long titles & narrow multi-lane columns
-function getAdaptiveTitleSizeClass(title, isFullDay = false, widthPercent = 100) {
+// Adaptive title font sizing prioritizing title visibility even in very short duration blocks
+function getAdaptiveTitleSizeClass(title, isFullDay = false, widthPercent = 100, renderedHeightPx = 100) {
   const len = (title || '').trim().length;
   const isExtraNarrow = widthPercent <= 14; // e.g., SYP sub-lanes or 8+ simultaneous lanes
   const isNarrow = widthPercent <= 25;      // e.g., single grade lane out of 6+
+  const isUltraShort = renderedHeightPx < 22;
+  const isShort = renderedHeightPx < 36;
+
+  if (isUltraShort) {
+    if (len > 36 || isExtraNarrow) return 'text-[7px] leading-[1.05]';
+    if (len > 20 || isNarrow) return 'text-[7.5px] leading-[1.05]';
+    return 'text-[8px] leading-[1.08]';
+  }
+
+  if (isShort) {
+    if ((isExtraNarrow && len > 16) || len > 45 || (isNarrow && len > 30)) {
+      return 'text-[7.5px] leading-[1.08]';
+    }
+    if ((isExtraNarrow && len > 8) || len > 26 || isNarrow) {
+      return 'text-[8px] leading-[1.1]';
+    }
+    return 'text-[9px] leading-[1.12]';
+  }
 
   if (isFullDay) {
     if (isExtraNarrow && len > 24) return 'text-[8.5px] sm:text-[9px] leading-tight';
@@ -2010,7 +2028,7 @@ export default function App() {
                 <button
                   onClick={() => setIsQuickStartOpen(true)}
                   className={`p-2 rounded-lg border ${darkMode ? 'border-slate-700 bg-slate-800 text-amber-400' : 'border-slate-200 bg-slate-50 text-blue-600'}`}
-                  title="Quick Start Guide"
+                  title="Mobile User Guide"
                 >
                   <BookOpen className="w-4 h-4" />
                 </button>
@@ -2334,6 +2352,9 @@ export default function App() {
 
                       const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
                       const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
+                      const renderedHeightPx = (heightPercent / 100) * 720;
+                      const isUltraShortCard = renderedHeightPx < 24;
+                      const showMobileTimelineTime = renderedHeightPx >= 34;
                       const isGroupHovered = hoveredActId === act.id;
 
                       return (
@@ -2349,7 +2370,9 @@ export default function App() {
                             width: `${act.width}%`,
                             background: getMultiTagBackground(act.tags, tags)
                           }}
-                          className={`absolute rounded-md p-1.5 border text-slate-900 shadow-xs overflow-hidden cursor-pointer transition-all ${
+                          className={`absolute rounded-md border text-slate-900 shadow-xs overflow-hidden cursor-pointer transition-all flex flex-col justify-center ${
+                            isUltraShortCard ? 'px-1 py-0' : 'p-1.5'
+                          } ${
                             isGroupHovered
                               ? 'ring-2 ring-blue-500 border-blue-600 z-20 shadow-md'
                               : act._isLinkedSplit
@@ -2357,8 +2380,12 @@ export default function App() {
                               : 'border-slate-300/80'
                           }`}
                         >
-                          <div className={`font-bold line-clamp-2 ${getAdaptiveTitleSizeClass(act.title, false, act.width)}`}>{act.title}</div>
-                          <div className="text-[9px] font-mono opacity-85 truncate mt-0.5">{format12H(act.startTime)}</div>
+                          <div className={`font-bold break-words ${isUltraShortCard ? 'line-clamp-1' : 'line-clamp-2'} ${getAdaptiveTitleSizeClass(act.title, false, act.width, renderedHeightPx)}`}>
+                            {act.title}
+                          </div>
+                          {showMobileTimelineTime && (
+                            <div className="text-[9px] font-mono opacity-85 truncate mt-0.5">{format12H(act.startTime)}</div>
+                          )}
                         </div>
                       );
                     })}
@@ -3351,6 +3378,7 @@ export default function App() {
                     const dayActivities = filteredActivities.filter(a => a.date === d.id);
                     const isAutoFitLanes = autoFitLaneDayIds.includes(d.id);
                     const layoutedActivities = computeOverlappingDayLayouts(dayActivities, tags, isAutoFitLanes);
+                    const gridContainerHeightPx = Math.round(500 * (gridHeightScale / 100));
 
                     return (
                       <div
@@ -3396,6 +3424,16 @@ export default function App() {
                           const durationMins = endMins - startMins;
                           const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
                           const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
+                          const renderedHeightPx = (heightPercent / 100) * gridContainerHeightPx;
+
+                          // Priority display flags based on actual pixel height so Title always takes precedence
+                          const isUltraCompactCard = renderedHeightPx < 24;
+                          const showCardTime = renderedHeightPx >= 36;
+                          const showCardVenue = renderedHeightPx >= 52;
+                          const showCardPax = renderedHeightPx >= 68;
+                          const showCardStemBanner = renderedHeightPx >= 72;
+                          const showCardTagsOrConflict = renderedHeightPx >= 84;
+                          const showCardDescription = durationMins > 90 && renderedHeightPx >= 115;
 
                           const conflicts = conflictMap.get(act.id) || { tagConflict: false, venueConflict: false };
                           const isTagConf = conflicts.tagConflict;
@@ -3405,7 +3443,9 @@ export default function App() {
                           const isGroupHovered = hoveredActId === act.id;
 
                           let cardStyle = {};
-                          let cardClasses = "absolute rounded-md p-1.5 shadow-sm border transition-all text-xs overflow-hidden max-h-full flex flex-col justify-between group/card select-none break-words whitespace-normal ";
+                          let cardClasses = `absolute rounded-md shadow-sm border transition-all text-xs overflow-hidden max-h-full flex flex-col ${
+                            isUltraCompactCard ? 'px-1 py-0 justify-center' : renderedHeightPx < 44 ? 'px-1.5 py-0.5 justify-center' : 'p-1.5 justify-between'
+                          } group/card select-none break-words whitespace-normal `;
 
                           if (canEditActivities && !batchMode) {
                             cardClasses += "cursor-grab active:cursor-grabbing ";
@@ -3463,15 +3503,15 @@ export default function App() {
                               }}
                               className={cardClasses}
                             >
-                              <div className="flex flex-col flex-1 min-h-0 overflow-hidden w-full">
-                                {act.stemUnits && act.stemUnits.length > 0 && (
+                              <div className={`flex flex-col ${isUltraCompactCard ? '' : 'flex-1'} min-h-0 overflow-hidden w-full`}>
+                                {showCardStemBanner && act.stemUnits && act.stemUnits.length > 0 && (
                                   <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[9px] px-1 py-0.5 uppercase tracking-wider text-center truncate border-b border-amber-400/30 rounded-t-sm mb-1 shadow-xs flex-shrink-0">
                                     {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
                                   </div>
                                 )}
 
                                 <div className="flex items-start justify-between gap-1 flex-shrink-0">
-                                  <div className={`font-bold break-words line-clamp-2 ${getAdaptiveTitleSizeClass(act.title, false, act.width)}`}>
+                                  <div className={`font-bold break-words ${isUltraCompactCard ? 'line-clamp-1' : 'line-clamp-2'} ${getAdaptiveTitleSizeClass(act.title, false, act.width, renderedHeightPx)}`}>
                                     {act.title}
                                   </div>
 
@@ -3485,26 +3525,28 @@ export default function App() {
                                   )}
                                 </div>
 
-                                <div className="text-[10px] opacity-90 flex items-center space-x-1 mt-0.5 font-mono truncate flex-shrink-0">
-                                  <Clock className="w-2.5 h-2.5 flex-shrink-0" />
-                                  <span className="truncate">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
-                                </div>
+                                {showCardTime && (
+                                  <div className="text-[10px] opacity-90 flex items-center space-x-1 mt-0.5 font-mono truncate flex-shrink-0">
+                                    <Clock className="w-2.5 h-2.5 flex-shrink-0" />
+                                    <span className="truncate">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
+                                  </div>
+                                )}
 
-                                {act.venue && (
+                                {showCardVenue && act.venue && (
                                   <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate flex-shrink-0">
                                     <MapPin className="w-2.5 h-2.5 flex-shrink-0 text-rose-600" />
                                     <span className="truncate">{act.venue}</span>
                                   </div>
                                 )}
 
-                                {act.pax && (
+                                {showCardPax && act.pax && (
                                   <div className="text-[10px] font-semibold flex items-center space-x-1 mt-0.5 truncate text-indigo-900 dark:text-indigo-200 flex-shrink-0">
                                     <Users className="w-2.5 h-2.5 flex-shrink-0 text-indigo-600" />
                                     <span>{act.pax} Pax</span>
                                   </div>
                                 )}
 
-                                {act.description && durationMins > 90 && (
+                                {showCardDescription && act.description && (
                                   <div
                                     onMouseDown={(e) => e.stopPropagation()}
                                     className="text-[10px] leading-snug mt-1 opacity-90 flex-1 min-h-0 overflow-y-auto pr-0.5 whitespace-pre-wrap break-words select-text cursor-text border-t border-black/10 pt-1"
@@ -3514,34 +3556,36 @@ export default function App() {
                                 )}
                               </div>
 
-                              <div className="w-full mt-1 overflow-hidden flex-shrink-0">
-                                {isTagConf && (
-                                  <div className="bg-red-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
-                                    <AlertTriangle className="w-2.5 h-2.5" />
-                                    <span>⚠️ TAG CONFLICT</span>
-                                  </div>
-                                )}
+                              {showCardTagsOrConflict && (
+                                <div className="w-full mt-1 overflow-hidden flex-shrink-0">
+                                  {isTagConf && (
+                                    <div className="bg-red-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
+                                      <AlertTriangle className="w-2.5 h-2.5" />
+                                      <span>⚠️ TAG CONFLICT</span>
+                                    </div>
+                                  )}
 
-                                {isVenueConf && (
-                                  <div className="bg-blue-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
-                                    <MapPin className="w-2.5 h-2.5" />
-                                    <span>⚠️ VENUE CONFLICT</span>
-                                  </div>
-                                )}
+                                  {isVenueConf && (
+                                    <div className="bg-blue-600 text-white font-bold text-[9px] px-1 py-0.5 rounded mt-1 inline-flex items-center space-x-0.5">
+                                      <MapPin className="w-2.5 h-2.5" />
+                                      <span>⚠️ VENUE CONFLICT</span>
+                                    </div>
+                                  )}
 
-                                {!isTagConf && !isVenueConf && act.tags && act.tags.length > 0 && (
-                                  <div className="flex flex-wrap gap-0.5 mt-1 overflow-hidden">
-                                    {act.tags.map(t => (
-                                      <span key={t} className="bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 text-[9px] px-1 py-0.2 rounded font-semibold border border-slate-300 dark:border-slate-700 truncate">
-                                        {t}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
+                                  {!isTagConf && !isVenueConf && act.tags && act.tags.length > 0 && (
+                                    <div className="flex flex-wrap gap-0.5 mt-1 overflow-hidden">
+                                      {act.tags.map(t => (
+                                        <span key={t} className="bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 text-[9px] px-1 py-0.2 rounded font-semibold border border-slate-300 dark:border-slate-700 truncate">
+                                          {t}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
                               {canEditActivities && !batchMode && (
-                                <div className="absolute top-1 right-1 opacity-0 group-hover/card:opacity-100 flex items-center space-x-0.5 bg-slate-900/80 text-white rounded p-0.5 transition no-print z-20">
+                                <div className="absolute top-0.5 right-0.5 opacity-0 group-hover/card:opacity-100 flex items-center space-x-0.5 bg-slate-900/80 text-white rounded p-0.5 transition no-print z-20">
                                   <button
                                     onClick={(e) => { e.stopPropagation(); handleCopyActivity(act); }}
                                     className="p-0.5 hover:text-emerald-400"
@@ -4299,12 +4343,20 @@ export default function App() {
                     const durationMins = endMins - startMins;
                     const topPercent = Math.max(0, ((startMins - currentStartMins) / totalGridMins) * 100);
                     const heightPercent = ((Math.min(endMins, currentEndMins) - Math.max(startMins, currentStartMins)) / totalGridMins) * 100;
+                    const renderedHeightPx = (heightPercent / 100) * 1000;
+
+                    const isUltraCompactFullDay = renderedHeightPx < 28;
+                    const showFullDayTime = renderedHeightPx >= 42;
+                    const showFullDayDetails = durationMins > 45 && renderedHeightPx >= 75;
+                    const showFullDayDescription = durationMins > 60 && renderedHeightPx >= 120;
 
                     const multiBg = getMultiTagBackground(act.tags, tags);
                     const isBeingDragged = draggingAct?.actId === act.id;
                     const isGroupHovered = hoveredActId === act.id;
 
-                    let cardClasses = "absolute rounded-lg p-2.5 sm:p-3 border shadow-md text-slate-900 flex flex-col justify-between transition-all hover:shadow-lg group/daycard select-none overflow-hidden max-h-full break-words whitespace-normal ";
+                    let cardClasses = `absolute rounded-lg border shadow-md text-slate-900 flex flex-col ${
+                      isUltraCompactFullDay ? 'px-2 py-0.5 justify-center' : 'p-2.5 sm:p-3 justify-between'
+                    } transition-all hover:shadow-lg group/daycard select-none overflow-hidden max-h-full break-words whitespace-normal `;
                     if (canEditActivities && !batchMode) {
                       cardClasses += "cursor-grab active:cursor-grabbing ";
                     }
@@ -4332,15 +4384,15 @@ export default function App() {
                         onMouseDown={(e) => handleMouseDown(e, act, false)}
                         className={cardClasses}
                       >
-                        <div onMouseDown={(e) => e.stopPropagation()} className="flex flex-col flex-1 min-h-0 overflow-hidden w-full">
-                          {act.stemUnits && act.stemUnits.length > 0 && durationMins > 45 && (
+                        <div onMouseDown={(e) => e.stopPropagation()} className={`flex flex-col ${isUltraCompactFullDay ? '' : 'flex-1'} min-h-0 overflow-hidden w-full`}>
+                          {act.stemUnits && act.stemUnits.length > 0 && showFullDayDetails && (
                             <div className="w-full bg-slate-900/90 text-amber-300 font-black text-[10px] px-2 py-0.5 uppercase tracking-wider text-center break-words border-b border-amber-400/30 rounded-t-md mb-1 shadow-xs flex-shrink-0">
                               {act.stemUnits.map(u => u.toUpperCase()).join(' • ')}
                             </div>
                           )}
 
                           <div className="flex items-start justify-between gap-1 flex-shrink-0">
-                            <div className={`font-bold break-words text-slate-900 dark:text-slate-900 ${getAdaptiveTitleSizeClass(act.title, true, act.width)}`}>
+                            <div className={`font-bold break-words text-slate-900 dark:text-slate-900 ${isUltraCompactFullDay ? 'line-clamp-1' : ''} ${getAdaptiveTitleSizeClass(act.title, true, act.width, renderedHeightPx)}`}>
                               {act.title}
                             </div>
 
@@ -4371,26 +4423,28 @@ export default function App() {
                             )}
                           </div>
 
-                          <div className="text-[11px] sm:text-xs font-mono font-medium opacity-90 mt-0.5 flex items-center space-x-1 flex-shrink-0">
-                            <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
-                            <span className="break-words">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
-                          </div>
+                          {showFullDayTime && (
+                            <div className="text-[11px] sm:text-xs font-mono font-medium opacity-90 mt-0.5 flex items-center space-x-1 flex-shrink-0">
+                              <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
+                              <span className="break-words">{format12H(act.startTime)} - {format12H(act.endTime)}</span>
+                            </div>
+                          )}
 
-                          {act.venue && durationMins > 45 && (
+                          {act.venue && showFullDayDetails && (
                             <div className="text-xs font-semibold flex items-center space-x-1 mt-1 text-rose-800 break-words flex-shrink-0">
                               <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
                               <span className="break-words">{act.venue}</span>
                             </div>
                           )}
 
-                          {act.pax && durationMins > 45 && (
+                          {act.pax && showFullDayDetails && (
                             <div className="text-xs font-semibold flex items-center space-x-1 mt-1 text-indigo-900 dark:text-indigo-200 flex-shrink-0">
                               <Users className="w-3.5 h-3.5 flex-shrink-0 text-indigo-600" />
                               <span>{act.pax} Pax</span>
                             </div>
                           )}
 
-                          {act.description && durationMins > 60 && (
+                          {act.description && showFullDayDescription && (
                             <div
                               onMouseDown={(e) => e.stopPropagation()}
                               className="text-xs mt-1.5 opacity-90 flex-1 min-h-0 overflow-y-auto pr-1 whitespace-pre-wrap break-words select-text cursor-text border-t border-black/10 dark:border-white/10 pt-1.5"
@@ -4400,7 +4454,7 @@ export default function App() {
                           )}
                         </div>
 
-                        {act.tags && act.tags.length > 0 && durationMins > 45 && (
+                        {act.tags && act.tags.length > 0 && showFullDayDetails && (
                           <div onMouseDown={(e) => e.stopPropagation()} className="w-full mt-2 flex-shrink-0">
                             <div className="flex flex-wrap gap-1">
                               {act.tags.map(t => (
@@ -4515,86 +4569,157 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 5: Quick Start Guide Modal (View-Only Mode) */}
+      {/* MODAL 5: Quick Start Guide Modal (Separate Mobile-Specific vs. Desktop Read-Only Guide) */}
       {isQuickStartOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border shadow-2xl p-6 transition-all ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+          <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border shadow-2xl p-5 sm:p-6 transition-all ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
-              <h2 className="text-lg font-bold flex items-center space-x-2">
-                <BookOpen className="w-5 h-5 text-blue-500" />
-                <span>Quick Start Guide: YMSAT 2027 Read-Only Schedule</span>
+              <h2 className="text-base sm:text-lg font-bold flex items-center space-x-2">
+                <BookOpen className="w-5 h-5 text-blue-500 flex-shrink-0" />
+                <span>
+                  {isMobileReadOnly
+                    ? 'Mobile Quick User Guide: YMSAT 2027'
+                    : 'Quick Start Guide: YMSAT 2027 Read-Only Schedule'}
+                </span>
               </h2>
               <button onClick={() => setIsQuickStartOpen(false)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-5 mt-4 text-xs sm:text-sm">
-              <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                Welcome! This live schedule keeps you up to date in real time. Whenever the event organizers make a change, your screen updates automatically—no page refreshes or logins required!
-              </p>
+            {isMobileReadOnly ? (
+              /* MOBILE-ONLY USER GUIDE */
+              <div className="space-y-4 mt-4 text-xs sm:text-sm">
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Welcome to the mobile live view! Your schedule updates automatically in real time whenever organizers make changes—no page refreshes required.
+                </p>
 
-              <div>
-                <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">1. Quick Navigation & Controls</h3>
-                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className={`border-b ${darkMode ? 'bg-slate-950/80 border-slate-800 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
-                        <th className="p-2.5 font-bold">Feature</th>
-                        <th className="p-2.5 font-bold">How to Use It</th>
-                        <th className="p-2.5 font-bold">What It Does</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-medium">
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Search Bar</td>
-                        <td className="p-2.5">Type in the search box at the top.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Instantly finds events by title, venue, STEM unit, or keyword.</td>
-                      </tr>
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Filter Menu</td>
-                        <td className="p-2.5">Click <strong>Filter</strong> → Check your grade, custom tags, or STEM Units.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Shows only events matching selected grade tags or STEM units in-charge.</td>
-                      </tr>
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Grid Sliders</td>
-                        <td className="p-2.5">Move the <strong>W</strong> (Width) or <strong>H</strong> (Height) sliders.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Zooms in or stretches the calendar for easier viewing.</td>
-                      </tr>
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Single Day View</td>
-                        <td className="p-2.5">Click <strong>Full</strong> on any day header.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Opens a full-screen detailed view of that day's complete timeline.</td>
-                      </tr>
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Theme Toggle</td>
-                        <td className="p-2.5">Click the <strong>Sun / Moon</strong> icon.</td>
-                        <td className="p-2.5 text-slate-500 dark:text-slate-400">Switches between Light and Dark display modes.</td>
-                      </tr>
-                    </tbody>
-                  </table>
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">1. Switching Dates (Jan 20 – Jan 27)</h3>
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-300">
+                    <li>
+                      <strong>Swipeable Day Pills:</strong> Swipe horizontally across the date strip at the top and tap any day (each pill displays the event count badge for that date).
+                    </li>
+                    <li>
+                      <strong>Previous / Next Day Arrows:</strong> Tap the <strong>&lt;</strong> and <strong>&gt;</strong> buttons below the date strip to step backward or forward one day at a time.
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">2. Agenda List vs. Single-Day Timeline</h3>
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-300">
+                    <li>
+                      <strong>Agenda List View (<List className="w-3.5 h-3.5 inline mx-0.5 text-blue-500" />):</strong> Displays all activities for the selected day as easy-to-read cards grouped in grade/track order (Grade 7 through Grade 12, SYP, and Guests).
+                    </li>
+                    <li>
+                      <strong>Single-Day Timeline View (<Columns className="w-3.5 h-3.5 inline mx-0.5 text-blue-500" />):</strong> Displays a visual hourly grid showing simultaneous activities side-by-side by grade lane.
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">3. Searching & Filtering Activities</h3>
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-300">
+                    <li>
+                      <strong>Search Bar:</strong> Type any event title, venue, or STEM unit in the search box to filter activities immediately.
+                    </li>
+                    <li>
+                      <strong>Filter Drawer:</strong> Tap <strong>Filter</strong> next to the search bar to select specific <strong>STEM Units In-Charge</strong> or <strong>Grade / Event Tags</strong>. Tap <strong>Clear All</strong> inside the drawer to reset filters.
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">4. Viewing Full Activity Details</h3>
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-300">
+                    <li>
+                      <strong>Tap Any Activity Card:</strong> Tapping an event in either Agenda or Timeline view slides up a details sheet containing the full title, STEM organizing unit, exact start/end times, venue location, attendee pax, notes, and all participant tags.
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">5. Sharing & Display Theme</h3>
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-300">
+                    <li>
+                      <strong>Share (<Share2 className="w-3.5 h-3.5 inline mx-0.5 text-indigo-500" />):</strong> Copy the direct live view link to share with classmates, teachers, or guests.
+                    </li>
+                    <li>
+                      <strong>Theme Toggle (<Sun className="w-3.5 h-3.5 inline mx-0.5 text-amber-500" /> / <Moon className="w-3.5 h-3.5 inline mx-0.5 text-slate-500" />):</strong> Switch between Light and Dark mode in the top-right header.
+                    </li>
+                  </ul>
                 </div>
               </div>
+            ) : (
+              /* DESKTOP READ-ONLY USER GUIDE */
+              <div className="space-y-5 mt-4 text-xs sm:text-sm">
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Welcome! This live schedule keeps you up to date in real time. Whenever the event organizers make a change, your screen updates automatically—no page refreshes or logins required!
+                </p>
 
-              <div>
-                <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">2. Reading Activity Cards</h3>
-                <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
-                  <li>
-                    <strong>1-Second Details Popover (Desktop) / Tap Card (Mobile):</strong> Hold your mouse over any event card for <strong>1 second</strong> on desktop (or tap any card on mobile) to open a detailed view showing the full description, STEM organizing unit, venue location, attendee pax, and exact start and end times.
-                  </li>
-                </ul>
-              </div>
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">1. Quick Navigation & Controls</h3>
+                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className={`border-b ${darkMode ? 'bg-slate-950/80 border-slate-800 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
+                          <th className="p-2.5 font-bold">Feature</th>
+                          <th className="p-2.5 font-bold">How to Use It</th>
+                          <th className="p-2.5 font-bold">What It Does</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-medium">
+                        <tr>
+                          <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Search Bar</td>
+                          <td className="p-2.5">Type in the search box at the top.</td>
+                          <td className="p-2.5 text-slate-500 dark:text-slate-400">Instantly finds events by title, venue, STEM unit, or keyword.</td>
+                        </tr>
+                        <tr>
+                          <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Filter Menu</td>
+                          <td className="p-2.5">Click <strong>Filter</strong> → Check your grade, custom tags, or STEM Units.</td>
+                          <td className="p-2.5 text-slate-500 dark:text-slate-400">Shows only events matching selected grade tags or STEM units in-charge.</td>
+                        </tr>
+                        <tr>
+                          <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Grid Sliders</td>
+                          <td className="p-2.5">Move the <strong>W</strong> (Width) or <strong>H</strong> (Height) sliders.</td>
+                          <td className="p-2.5 text-slate-500 dark:text-slate-400">Zooms in or stretches the calendar for easier viewing.</td>
+                        </tr>
+                        <tr>
+                          <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Single Day View</td>
+                          <td className="p-2.5">Click <strong>Full</strong> on any day header.</td>
+                          <td className="p-2.5 text-slate-500 dark:text-slate-400">Opens a full-screen detailed view of that day's complete timeline.</td>
+                        </tr>
+                        <tr>
+                          <td className="p-2.5 font-semibold text-slate-900 dark:text-slate-100">Theme Toggle</td>
+                          <td className="p-2.5">Click the <strong>Sun / Moon</strong> icon.</td>
+                          <td className="p-2.5 text-slate-500 dark:text-slate-400">Switches between Light and Dark display modes.</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
 
-              <div>
-                <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">3. Printing Your Schedule</h3>
-                <p className="font-semibold text-xs text-slate-500 dark:text-slate-400 mb-1">Need a hard copy or a PDF save for your phone?</p>
-                <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
-                  <li>Click <strong>Print Schedule</strong> in the top navigation bar.</li>
-                  <li>Your browser will automatically format a clean, landscape print view with all web buttons hidden.</li>
-                  <li>Choose <strong>Save as PDF</strong> or send directly to your local printer.</li>
-                </ol>
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">2. Reading Activity Cards</h3>
+                  <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+                    <li>
+                      <strong>1-Second Details Popover:</strong> Hold your mouse over any event card for <strong>1 second</strong> to open a detailed view showing the full description, STEM organizing unit, venue location, attendee pax, and exact start and end times.
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-sm text-blue-600 dark:text-blue-400 mb-2">3. Printing Your Schedule</h3>
+                  <p className="font-semibold text-xs text-slate-500 dark:text-slate-400 mb-1">Need a hard copy or a PDF save?</p>
+                  <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+                    <li>Click <strong>Print Schedule</strong> in the top navigation bar.</li>
+                    <li>Your browser will automatically format a clean, landscape print view with all web buttons hidden.</li>
+                    <li>Choose <strong>Save as PDF</strong> or send directly to your local printer.</li>
+                  </ol>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex items-center justify-end mt-6 pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
@@ -4888,19 +5013,16 @@ export default function App() {
             )}
 
             {/* Create New Save Point Form */}
-            <form
-              onSubmit={handleCreateSavePoint}
-              className={`mt-4 p-3.5 rounded-xl border space-y-2.5 ${
-                darkMode
-                  ? 'bg-slate-950/70 border-amber-900/40'
-                  : 'bg-amber-50/60 border-amber-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-xs font-bold text-amber-700 dark:text-amber-300">
-                <span>Create New Save Point</span>
-                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                  Captures {activities.length} activities & {tags.length} tags
-                </span>
+            <form onSubmit={handleCreateSavePoint} className="mt-4 p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                  Create New Save Point ({activities.length} active {activities.length === 1 ? 'activity' : 'activities'})
+                </label>
+                {savePoints.length >= MAX_SAVE_POINTS && (
+                  <span className="text-[11px] font-bold text-rose-500">
+                    Limit reached — delete one below to add more
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center space-x-2">
@@ -4908,17 +5030,11 @@ export default function App() {
                   type="text"
                   maxLength={60}
                   disabled={savePoints.length >= MAX_SAVE_POINTS}
-                  placeholder={
-                    savePoints.length >= MAX_SAVE_POINTS
-                      ? 'Limit of 20 save points reached — delete one below first'
-                      : `Label (e.g., "Draft v1 - Before SYP Split", "Approved Final")`
-                  }
+                  placeholder={`e.g. Draft v1 - Before Room Swaps (or Save Point #${savePoints.length + 1})`}
                   value={newSavePointLabel}
                   onChange={(e) => setNewSavePointLabel(e.target.value)}
                   className={`flex-1 px-3 py-2 text-xs rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none disabled:opacity-50 ${
-                    darkMode
-                      ? 'bg-slate-900 border-slate-700 text-slate-100'
-                      : 'bg-white border-slate-300 text-slate-800'
+                    darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
                   }`}
                 />
                 <button
@@ -4926,20 +5042,20 @@ export default function App() {
                   disabled={savePoints.length >= MAX_SAVE_POINTS}
                   className="bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Save Snapshot</span>
+                  <Bookmark className="w-3.5 h-3.5" />
+                  <span>Save Point</span>
                 </button>
               </div>
             </form>
 
             {/* Saved Checkpoints List */}
-            <div className="mt-4 flex-1 overflow-y-auto space-y-2 pr-1 min-h-[160px]">
+            <div className="mt-4 flex-1 overflow-y-auto pr-1 space-y-2 min-h-[160px]">
               {savePoints.length === 0 ? (
                 <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-slate-300 text-slate-500'}`}>
                   <History className="w-7 h-7 mx-auto opacity-50" />
                   <div className="text-xs font-bold">No Save Points Yet</div>
-                  <p className="text-[11px] opacity-80">
-                    Enter a label above and click <strong>Save Snapshot</strong> to preserve your current schedule state.
+                  <p className="text-[11px] max-w-sm mx-auto">
+                    Give your current schedule a label above and click <strong>Save Point</strong>. You can store up to {MAX_SAVE_POINTS} checkpoints and revert back to any of them whenever you like.
                   </p>
                 </div>
               ) : (
@@ -4948,13 +5064,11 @@ export default function App() {
                   return (
                     <div
                       key={point.id}
-                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition ${
-                        darkMode
-                          ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
-                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                      className={`p-3 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                        darkMode ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         {isEditingThis ? (
                           <div className="flex items-center space-x-1.5">
                             <input
@@ -4971,10 +5085,8 @@ export default function App() {
                                   setEditingSavePointId(null);
                                 }
                               }}
-                              className={`flex-1 px-2.5 py-1 text-xs font-semibold rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none ${
-                                darkMode
-                                  ? 'bg-slate-900 border-slate-700 text-slate-100'
-                                  : 'bg-white border-slate-300 text-slate-800'
+                              className={`flex-1 px-2.5 py-1 text-xs font-bold rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                                darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
                               }`}
                             />
                             <button
@@ -4988,7 +5100,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => setEditingSavePointId(null)}
-                              className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-500"
                               title="Cancel"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -4996,16 +5108,16 @@ export default function App() {
                           </div>
                         ) : (
                           <div className="flex items-center space-x-2">
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold flex-shrink-0">
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
                               #{savePoints.length - idx}
                             </span>
-                            <span className="font-bold text-xs sm:text-sm truncate text-slate-900 dark:text-slate-100">
+                            <span className="font-bold text-xs sm:text-sm truncate" title={point.label}>
                               {point.label}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleStartRenameSavePoint(point)}
-                              className="p-1 rounded text-slate-400 hover:text-amber-500 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex-shrink-0"
+                              className="p-1 rounded text-slate-400 hover:text-amber-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition flex-shrink-0"
                               title="Rename Save Point"
                             >
                               <Edit3 className="w-3 h-3" />
@@ -5013,10 +5125,13 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                          <span>{formatSaveTimestamp(point.createdAt)}</span>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span className="flex items-center space-x-1">
+                            <Clock className="w-3 h-3" />
+                            <span>{formatSaveTimestamp(point.createdAt)}</span>
+                          </span>
                           <span>•</span>
-                          <span>{point.activityCount ?? point.snapshot?.activities?.length ?? 0} activities</span>
+                          <span>{point.activityCount} {point.activityCount === 1 ? 'activity' : 'activities'}</span>
                         </div>
                       </div>
 
@@ -5025,7 +5140,7 @@ export default function App() {
                           type="button"
                           onClick={() => handleRevertToSavePoint(point)}
                           className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
-                          title="Revert schedule to this save point (non-destructive — can be used unlimited times)"
+                          title="Restore this save point (non-destructive; keeps save point for future use)"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>Revert</span>
@@ -5033,10 +5148,10 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleDeleteSavePoint(point)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-500 hover:border-red-500/40 transition"
                           title="Delete Save Point"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -5048,7 +5163,7 @@ export default function App() {
             {/* Footer */}
             <div className="flex items-center justify-between mt-5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <span className="text-[11px] text-slate-400">
-                Reverting creates an Undo entry & keeps your save point intact.
+                Tip: Reverting pushes your prior grid to <strong>Undo</strong> and never deletes the save point.
               </span>
               <button
                 type="button"
@@ -5065,10 +5180,10 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 10: Admin Sandbox Mirror Links Modal */}
+      {/* MODAL 10: Admin Sandbox Links Manager (Create, Copy, Inspect, Rename, Delete) */}
       {isSandboxModalOpen && isAdmin && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className={`w-full max-w-2xl rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+          <div className={`w-full max-w-xl rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             {/* Header */}
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
               <div className="flex items-center space-x-2.5">
@@ -5079,11 +5194,11 @@ export default function App() {
                   <h2 className="text-lg font-bold flex items-center space-x-2">
                     <span>Editable Sandbox Mirror Links</span>
                     <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-300 border border-purple-500/30">
-                      {sandboxesList.length} Active
+                      {sandboxesList.length}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Share isolated editable copies with collaborators. Their edits never alter the Master Schedule unless you apply them.
+                    Share isolated editable copies without affecting your Master Schedule.
                   </p>
                 </div>
               </div>
@@ -5098,7 +5213,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* Feedback Toast */}
+            {/* Toast Feedback */}
             {sandboxFeedback && (
               <div className="mt-3 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center space-x-2">
                 <Check className="w-4 h-4 text-emerald-500 flex-shrink-0" />
@@ -5106,34 +5221,21 @@ export default function App() {
               </div>
             )}
 
-            {/* Generate New Sandbox Link Form (from Master Schedule) */}
+            {/* Generate New Sandbox Form */}
             {!isSandboxMode ? (
-              <form
-                onSubmit={handleCreateSandbox}
-                className={`mt-4 p-3.5 rounded-xl border space-y-2.5 ${
-                  darkMode
-                    ? 'bg-slate-950/70 border-purple-900/40'
-                    : 'bg-purple-50/60 border-purple-200'
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs font-bold text-purple-700 dark:text-purple-300">
-                  <span>Generate New Sandbox Mirror Link</span>
-                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                    Clones current Master ({activities.length} activities)
-                  </span>
-                </div>
-
+              <form onSubmit={handleCreateSandbox} className="mt-4 p-3.5 rounded-xl border border-purple-200 dark:border-purple-900/50 bg-purple-50/50 dark:bg-purple-950/20 space-y-2.5">
+                <label className="block text-xs font-bold text-purple-800 dark:text-purple-300">
+                  Generate New Sandbox Copy (clones current {activities.length} Master activities)
+                </label>
                 <div className="flex items-center space-x-2">
                   <input
                     type="text"
                     maxLength={60}
-                    placeholder='Recipient / Purpose Label (e.g., "For Bio Unit Review", "Draft for Dean")'
+                    placeholder="e.g. Bio Unit Proposal, Day 2 Room Test..."
                     value={newSandboxLabel}
                     onChange={(e) => setNewSandboxLabel(e.target.value)}
                     className={`flex-1 px-3 py-2 text-xs rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
-                      darkMode
-                        ? 'bg-slate-900 border-slate-700 text-slate-100'
-                        : 'bg-white border-slate-300 text-slate-800'
+                      darkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
                     }`}
                   />
                   <button
@@ -5146,49 +5248,49 @@ export default function App() {
                 </div>
               </form>
             ) : (
-              <div className="mt-4 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between">
-                <span>You are currently inspecting a sandbox. Exit to the Master Schedule to generate new sandbox copies.</span>
+              <div className="mt-4 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between">
+                <span>You are currently inspecting a sandbox. Exit to Master to create new sandbox copies.</span>
                 <button
                   type="button"
                   onClick={() => {
                     setIsSandboxModalOpen(false);
                     window.location.hash = '';
                   }}
-                  className="bg-amber-600 text-white px-3 py-1 rounded-lg font-bold ml-3 flex-shrink-0"
+                  className="bg-amber-600 text-white px-2.5 py-1 rounded-lg font-bold text-xs ml-2 flex-shrink-0"
                 >
                   Exit to Master
                 </button>
               </div>
             )}
 
-            {/* Existing Sandboxes List */}
-            <div className="mt-4 flex-1 overflow-y-auto space-y-2 pr-1 min-h-[180px]">
+            {/* List of Generated Sandboxes */}
+            <div className="mt-4 flex-1 overflow-y-auto pr-1 space-y-2 min-h-[160px]">
               {sandboxesList.length === 0 ? (
                 <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-slate-300 text-slate-500'}`}>
                   <GitBranch className="w-7 h-7 mx-auto opacity-50" />
-                  <div className="text-xs font-bold">No Sandbox Links Created Yet</div>
-                  <p className="text-[11px] opacity-80">
-                    Create a sandbox link above to let someone experiment with schedule changes safely without touching the live calendar.
+                  <div className="text-xs font-bold">No Sandbox Links Generated Yet</div>
+                  <p className="text-[11px] max-w-sm mx-auto">
+                    Create a sandbox link above to share an editable clone of your schedule with unit heads or collaborators. Their edits stay isolated until you review and apply them.
                   </p>
                 </div>
               ) : (
                 sandboxesList.map((sb) => {
                   const isEditingThis = editingSandboxId === sb.id;
-                  const isCurrentInspecting = sandboxId === sb.id;
+                  const isCurrentlyOpen = sandboxId === sb.id;
                   const actCount = Array.isArray(sb.activities) ? sb.activities.length : 0;
 
                   return (
                     <div
                       key={sb.id}
-                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition ${
-                        isCurrentInspecting
+                      className={`p-3 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                        isCurrentlyOpen
                           ? 'border-purple-500 bg-purple-500/10'
                           : darkMode
                           ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
                           : 'bg-slate-50 border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         {isEditingThis ? (
                           <div className="flex items-center space-x-1.5">
                             <input
@@ -5205,10 +5307,8 @@ export default function App() {
                                   setEditingSandboxId(null);
                                 }
                               }}
-                              className={`flex-1 px-2.5 py-1 text-xs font-semibold rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
-                                darkMode
-                                  ? 'bg-slate-900 border-slate-700 text-slate-100'
-                                  : 'bg-white border-slate-300 text-slate-800'
+                              className={`flex-1 px-2.5 py-1 text-xs font-bold rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
+                                darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
                               }`}
                             />
                             <button
@@ -5222,7 +5322,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => setEditingSandboxId(null)}
-                              className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-500"
                               title="Cancel"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -5230,18 +5330,18 @@ export default function App() {
                           </div>
                         ) : (
                           <div className="flex items-center space-x-2">
-                            {isCurrentInspecting && (
-                              <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-purple-600 text-white flex-shrink-0">
-                                Inspecting
+                            {isCurrentlyOpen && (
+                              <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-purple-600 text-white">
+                                Active
                               </span>
                             )}
-                            <span className="font-bold text-xs sm:text-sm truncate text-slate-900 dark:text-slate-100">
+                            <span className="font-bold text-xs sm:text-sm truncate" title={sb.label}>
                               {sb.label || 'Untitled Sandbox'}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleStartRenameSandbox(sb)}
-                              className="p-1 rounded text-slate-400 hover:text-purple-500 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex-shrink-0"
+                              className="p-1 rounded text-slate-400 hover:text-purple-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition flex-shrink-0"
                               title="Rename Sandbox"
                             >
                               <Edit3 className="w-3 h-3" />
@@ -5249,18 +5349,10 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                          <span>Created: {formatSaveTimestamp(sb.createdAt)}</span>
-                          {sb.updatedAt && sb.updatedAt !== sb.createdAt && (
-                            <>
-                              <span>•</span>
-                              <span className="text-purple-600 dark:text-purple-400 font-semibold">
-                                Edited: {formatSaveTimestamp(sb.updatedAt)}
-                              </span>
-                            </>
-                          )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span>Updated: {formatSaveTimestamp(sb.updatedAt || sb.createdAt)}</span>
                           <span>•</span>
-                          <span>{actCount} activities</span>
+                          <span>{actCount} {actCount === 1 ? 'activity' : 'activities'}</span>
                         </div>
                       </div>
 
@@ -5277,7 +5369,7 @@ export default function App() {
                               ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
                               : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
                           }`}
-                          title="Copy Editable Sandbox URL to Clipboard"
+                          title="Copy Shareable Sandbox URL"
                         >
                           <Copy className="w-3.5 h-3.5 text-purple-500" />
                           <span>Copy Link</span>
@@ -5290,7 +5382,7 @@ export default function App() {
                             window.location.hash = `sandbox=${sb.id}`;
                           }}
                           className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
-                          title="Open this sandbox in the main calendar to inspect or apply its edits"
+                          title="Open and inspect this sandbox on the calendar grid"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Inspect</span>
@@ -5299,10 +5391,10 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleDeleteSandbox(sb)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-500 hover:border-red-500/40 transition"
                           title="Delete Sandbox Link"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -5314,7 +5406,7 @@ export default function App() {
             {/* Footer */}
             <div className="flex items-center justify-between mt-5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <span className="text-[11px] text-slate-400">
-                Recipients can edit activities & venues, while tags and STEM units stay locked.
+                Recipients can add, edit, drag & delete events in their sandbox; tags & units stay locked.
               </span>
               <button
                 type="button"
@@ -5332,11 +5424,8 @@ export default function App() {
       )}
 
       {/* Footer */}
-      <footer className={`border-t py-3 px-4 text-center text-xs no-print ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-500' : 'bg-white border-slate-200 text-slate-400'}`}>
-        <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>YMSAT 2027 Interactive Schedule Planner • Built with React, Tailwind & Firebase</span>
-          <span>Live Sync Engine: {isSandboxMode ? `sandboxes/${sandboxId}` : `schedules/${FIREBASE_DOC_PATH}`}</span>
-        </div>
+      <footer className="text-center py-4 text-xs text-slate-400 dark:text-slate-600 border-t border-slate-200 dark:border-slate-900 mt-auto no-print">
+        YMSAT 2027 Schedule Planner • Real-time Firestore Cloud Sync • 5-Minute Precision Drag & Resize
       </footer>
     </div>
   );
