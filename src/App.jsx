@@ -648,7 +648,7 @@ export default function App() {
   const isAdmin = Boolean(currentUser);
   const isSandboxMode = Boolean(sandboxId);
   const canEditActivities = !isReadOnly; // True for Admin OR Sandbox recipient
-  const canEditStructure = isAdmin && !isSandboxMode; // Locks Tags, STEM Units & Save Points in Sandbox
+  const canEditStructure = isAdmin && !isSandboxMode && !isReadOnly; // Locks Tags, STEM Units & Save Points in Sandbox/ReadOnly
 
   // Mobile View-Only States (strictly isolated to < 768px && isReadOnly && !isSandboxMode)
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
@@ -2709,27 +2709,29 @@ export default function App() {
 
               <div className="flex flex-wrap items-center gap-2">
                 {currentUser ? (
-                  <>
-                    <button
-                      onClick={() => setIsAdminManualOpen(true)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1.5 shadow-xs ${
-                        darkMode
-                          ? 'border-blue-700/70 bg-blue-950/60 hover:bg-blue-900/70 text-blue-300'
-                          : 'border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-800'
-                      }`}
-                      title="Open Admin Edit User Manual"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-blue-500" />
-                      <span>Admin Manual</span>
-                    </button>
-                    <button
-                      onClick={handleAdminLogout}
-                      className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
-                      title="Sign Out Admin Account"
-                    >
-                      Admin Logout
-                    </button>
-                  </>
+                  !isReadOnly && (
+                    <>
+                      <button
+                        onClick={() => setIsAdminManualOpen(true)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1.5 shadow-xs ${
+                          darkMode
+                            ? 'border-blue-700/70 bg-blue-950/60 hover:bg-blue-900/70 text-blue-300'
+                            : 'border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-800'
+                        }`}
+                        title="Open Admin Edit User Manual"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-blue-500" />
+                        <span>Admin Manual</span>
+                      </button>
+                      <button
+                        onClick={handleAdminLogout}
+                        className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
+                        title="Sign Out Admin Account"
+                      >
+                        Admin Logout
+                      </button>
+                    </>
+                  )
                 ) : (
                   <button
                     onClick={() => setIsLoginModalOpen(true)}
@@ -2798,7 +2800,7 @@ export default function App() {
                   </>
                 )}
 
-                {isAdmin && (
+                {isAdmin && !isReadOnly && (
                   <button
                     onClick={() => {
                       setNewSandboxLabel('');
@@ -2930,61 +2932,63 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Layout Controls */}
-                <div className="flex items-center space-x-1.5 border-l pl-2 border-slate-200 dark:border-slate-800">
-                  <button
-                    onClick={() => {
-                      const allDisplayedFit = displayedDates.every(d => autoFitLaneDayIds.includes(d.id));
-                      if (allDisplayedFit) {
-                        setAutoFitLaneDayIds(prev => prev.filter(id => !displayedDates.some(d => d.id === id)));
-                      } else {
-                        setAutoFitLaneDayIds(prev => Array.from(new Set([...prev, ...displayedDates.map(d => d.id)])));
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
-                      displayedDates.every(d => autoFitLaneDayIds.includes(d.id))
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                        : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                    title="Collapse empty grade lanes automatically for all days based on active tags"
-                  >
-                    <Columns className="w-3.5 h-3.5" />
-                    <span>Auto-Fit All Lanes</span>
-                  </button>
-
-                  {emptyDayIds.length > 0 && (
+                {/* Layout Controls (Hidden in View-Only Mode) */}
+                {!isReadOnly && (
+                  <div className="flex items-center space-x-1.5 border-l pl-2 border-slate-200 dark:border-slate-800">
                     <button
                       onClick={() => {
-                        const allEmptyAlreadyMinimized = emptyDayIds.every(id => minimizedDayIds.includes(id));
-                        if (allEmptyAlreadyMinimized) {
-                          setMinimizedDayIds(prev => prev.filter(id => !emptyDayIds.includes(id)));
+                        const allDisplayedFit = displayedDates.every(d => autoFitLaneDayIds.includes(d.id));
+                        if (allDisplayedFit) {
+                          setAutoFitLaneDayIds(prev => prev.filter(id => !displayedDates.some(d => d.id === id)));
                         } else {
-                          setMinimizedDayIds(prev => Array.from(new Set([...prev, ...emptyDayIds])));
+                          setAutoFitLaneDayIds(prev => Array.from(new Set([...prev, ...displayedDates.map(d => d.id)])));
                         }
                       }}
                       className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
-                        emptyDayIds.every(id => minimizedDayIds.includes(id))
+                        displayedDates.every(d => autoFitLaneDayIds.includes(d.id))
                           ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                           : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
-                      title="Minimize all days with 0 scheduled activities"
+                      title="Collapse empty grade lanes automatically for all days based on active tags"
                     >
-                      <Minimize2 className="w-3.5 h-3.5" />
-                      <span>Empty Days ({emptyDayIds.length})</span>
+                      <Columns className="w-3.5 h-3.5" />
+                      <span>Auto-Fit All Lanes</span>
                     </button>
-                  )}
 
-                  {(minimizedDayIds.length > 0 || autoFitLaneDayIds.length > 0) && (
-                    <button
-                      onClick={handleResetWidths}
-                      className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition flex items-center space-x-1"
-                      title="Reset all day column widths and grade lanes back to full size"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset Widths & Lanes</span>
-                    </button>
-                  )}
-                </div>
+                    {emptyDayIds.length > 0 && (
+                      <button
+                        onClick={() => {
+                          const allEmptyAlreadyMinimized = emptyDayIds.every(id => minimizedDayIds.includes(id));
+                          if (allEmptyAlreadyMinimized) {
+                            setMinimizedDayIds(prev => prev.filter(id => !emptyDayIds.includes(id)));
+                          } else {
+                            setMinimizedDayIds(prev => Array.from(new Set([...prev, ...emptyDayIds])));
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition flex items-center space-x-1 ${
+                          emptyDayIds.every(id => minimizedDayIds.includes(id))
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                            : darkMode ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Minimize all days with 0 scheduled activities"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        <span>Empty Days ({emptyDayIds.length})</span>
+                      </button>
+                    )}
+
+                    {(minimizedDayIds.length > 0 || autoFitLaneDayIds.length > 0) && (
+                      <button
+                        onClick={handleResetWidths}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition flex items-center space-x-1"
+                        title="Reset all day column widths and grade lanes back to full size"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset Widths & Lanes</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center space-x-2">
@@ -3288,13 +3292,15 @@ export default function App() {
                           <div className="text-[9px] text-slate-400 font-mono my-1">
                             ({dayActCount})
                           </div>
-                          <button
-                            onClick={() => toggleMinimizeDay(d.id)}
-                            className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 p-0.5 rounded hover:bg-indigo-100 dark:hover:bg-slate-800 transition"
-                            title="Restore Day Column Width"
-                          >
-                            <Maximize2 className="w-3 h-3" />
-                          </button>
+                          {!isReadOnly && (
+                            <button
+                              onClick={() => toggleMinimizeDay(d.id)}
+                              className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 p-0.5 rounded hover:bg-indigo-100 dark:hover:bg-slate-800 transition"
+                              title="Restore Day Column Width"
+                            >
+                              <Maximize2 className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -3310,27 +3316,31 @@ export default function App() {
                             {dayActCount} {dayActCount === 1 ? 'act' : 'acts'}
                           </span>
                           <div className="flex items-center space-x-1">
-                            <button
-                              onClick={() => toggleAutoFitDayLanes(d.id)}
-                              className={`px-1 py-0.5 rounded transition flex items-center space-x-0.5 text-[9px] font-semibold ${
-                                isFitLanes
-                                  ? 'bg-indigo-600 text-white font-bold'
-                                  : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-200 dark:hover:bg-slate-800'
-                              }`}
-                              title={isFitLanes ? "Restore all grade lanes for this day" : "Minimize empty grade lanes on this day"}
-                            >
-                              <Columns className="w-2.5 h-2.5" />
-                              <span>{isFitLanes ? 'Fitted' : 'Fit'}</span>
-                            </button>
+                            {!isReadOnly && (
+                              <>
+                                <button
+                                  onClick={() => toggleAutoFitDayLanes(d.id)}
+                                  className={`px-1 py-0.5 rounded transition flex items-center space-x-0.5 text-[9px] font-semibold ${
+                                    isFitLanes
+                                      ? 'bg-indigo-600 text-white font-bold'
+                                      : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-200 dark:hover:bg-slate-800'
+                                  }`}
+                                  title={isFitLanes ? "Restore all grade lanes for this day" : "Minimize empty grade lanes on this day"}
+                                >
+                                  <Columns className="w-2.5 h-2.5" />
+                                  <span>{isFitLanes ? 'Fitted' : 'Fit'}</span>
+                                </button>
 
-                            <button
-                              onClick={() => toggleMinimizeDay(d.id)}
-                              className="text-slate-400 hover:text-indigo-600 px-1 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center space-x-0.5 text-[9px] font-semibold"
-                              title="Minimize Day Column Width"
-                            >
-                              <Minimize2 className="w-2.5 h-2.5" />
-                              <span>Min</span>
-                            </button>
+                                <button
+                                  onClick={() => toggleMinimizeDay(d.id)}
+                                  className="text-slate-400 hover:text-indigo-600 px-1 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center space-x-0.5 text-[9px] font-semibold"
+                                  title="Minimize Day Column Width"
+                                >
+                                  <Minimize2 className="w-2.5 h-2.5" />
+                                  <span>Min</span>
+                                </button>
+                              </>
+                            )}
 
                             <button
                               onClick={() => setExpandedDay(d.id)}
@@ -3627,32 +3637,35 @@ export default function App() {
               </div>
             </div>
 
-            <div className={`p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-4 gap-4 no-print ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Scheduled Activities</div>
-                <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">{activities.length}</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Duration</div>
-                <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-                  {(activities.reduce((acc, a) => acc + (timeToMins(a.endTime) - timeToMins(a.startTime)), 0) / 60).toFixed(1)} hrs
+            {/* Bottom Summary Cards (Hidden in View-Only Mode) */}
+            {!isReadOnly && (
+              <div className={`p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-4 gap-4 no-print ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Scheduled Activities</div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">{activities.length}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Total Duration</div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+                    {(activities.reduce((acc, a) => acc + (timeToMins(a.endTime) - timeToMins(a.startTime)), 0) / 60).toFixed(1)} hrs
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Conflict Status</div>
+                  <div className={`text-xl font-bold mt-1 ${conflictSummary.total > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                    {conflictSummary.total > 0 ? `⚠️ ${conflictSummary.total} Issue(s)` : '✅ Clean'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono">
+                    {isSandboxMode ? 'Active Mode' : 'Saved Checkpoints'}
+                  </div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+                    {isSandboxMode ? 'Isolated Sandbox' : `${savePoints.length} / ${MAX_SAVE_POINTS} Save Point(s)`}
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Conflict Status</div>
-                <div className={`text-xl font-bold mt-1 ${conflictSummary.total > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
-                  {conflictSummary.total > 0 ? `⚠️ ${conflictSummary.total} Issue(s)` : '✅ Clean'}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono">
-                  {isSandboxMode ? 'Active Mode' : 'Saved Checkpoints'}
-                </div>
-                <div className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-                  {isSandboxMode ? 'Isolated Sandbox' : `${savePoints.length} / ${MAX_SAVE_POINTS} Save Point(s)`}
-                </div>
-              </div>
-            </div>
+            )}
           </main>
         </>
       )}
@@ -4226,25 +4239,27 @@ export default function App() {
                     <span>Full Day View — {activeExpandedDayObj?.label} ({activeExpandedDayObj?.dayName})</span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Showing {format12H(gridStartTime)} to {format12H(gridEndTime)} • Drag cards to reschedule or resize duration
+                    Showing {format12H(gridStartTime)} to {format12H(gridEndTime)} {canEditActivities ? '• Drag cards to reschedule or resize duration' : ''}
                   </p>
                 </div>
               </div>
 
               {/* Day View Actions */}
               <div className="flex items-center space-x-2">
-                <button
-                  onClick={() => toggleAutoFitDayLanes(expandedDay)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 border ${
-                    autoFitLaneDayIds.includes(expandedDay)
-                      ? 'bg-indigo-600 text-white border-indigo-600'
-                      : darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                  title="Toggle empty grade lane minimization for this day"
-                >
-                  <Columns className="w-3.5 h-3.5" />
-                  <span>{autoFitLaneDayIds.includes(expandedDay) ? 'Lanes Fitted' : 'Fit Empty Lanes'}</span>
-                </button>
+                {!isReadOnly && (
+                  <button
+                    onClick={() => toggleAutoFitDayLanes(expandedDay)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 border ${
+                      autoFitLaneDayIds.includes(expandedDay)
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                    title="Toggle empty grade lane minimization for this day"
+                  >
+                    <Columns className="w-3.5 h-3.5" />
+                    <span>{autoFitLaneDayIds.includes(expandedDay) ? 'Lanes Fitted' : 'Fit Empty Lanes'}</span>
+                  </button>
+                )}
 
                 <button
                   onClick={handleTriggerPrint}
@@ -4734,8 +4749,8 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 5B: Admin Edit User Manual (Visible ONLY after Admin Logs In) */}
-      {isAdminManualOpen && isAdmin && (
+      {/* MODAL 5B: Admin Edit User Manual (Visible ONLY after Admin Logs In & Not in ReadOnly) */}
+      {isAdminManualOpen && isAdmin && !isReadOnly && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
           <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border shadow-2xl p-6 transition-all ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
@@ -5013,24 +5028,31 @@ export default function App() {
             )}
 
             {/* Create New Save Point Form */}
-            <form onSubmit={handleCreateSavePoint} className="mt-4 p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                  Create New Save Point ({activities.length} active {activities.length === 1 ? 'activity' : 'activities'})
-                </label>
-                {savePoints.length >= MAX_SAVE_POINTS && (
-                  <span className="text-[11px] font-bold text-rose-500">
-                    Limit reached — delete one below to add more
-                  </span>
-                )}
+            <form
+              onSubmit={handleCreateSavePoint}
+              className={`mt-4 p-3.5 rounded-xl border space-y-2.5 ${
+                darkMode
+                  ? 'border-amber-800/50 bg-amber-950/20'
+                  : 'border-amber-200 bg-amber-50/60'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-bold text-amber-800 dark:text-amber-300">
+                <span>Create New Save Point</span>
+                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                  Captures {activities.length} {activities.length === 1 ? 'activity' : 'activities'}, tags &amp; STEM units
+                </span>
               </div>
 
               <div className="flex items-center space-x-2">
                 <input
                   type="text"
-                  maxLength={60}
+                  maxLength={80}
                   disabled={savePoints.length >= MAX_SAVE_POINTS}
-                  placeholder={`e.g. Draft v1 - Before Room Swaps (or Save Point #${savePoints.length + 1})`}
+                  placeholder={
+                    savePoints.length >= MAX_SAVE_POINTS
+                      ? 'Limit of 20 save points reached — delete one below first'
+                      : `Label (e.g. "Draft v1", "Before SYP Split", "Approved by Chair")`
+                  }
                   value={newSavePointLabel}
                   onChange={(e) => setNewSavePointLabel(e.target.value)}
                   className={`flex-1 px-3 py-2 text-xs rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none disabled:opacity-50 ${
@@ -5050,31 +5072,38 @@ export default function App() {
 
             {/* Saved Checkpoints List */}
             <div className="mt-4 flex-1 overflow-y-auto pr-1 space-y-2 min-h-[160px]">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                <span>Saved Checkpoints ({savePoints.length})</span>
+                <span>Non-Destructive Revert</span>
+              </div>
+
               {savePoints.length === 0 ? (
-                <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-slate-300 text-slate-500'}`}>
-                  <History className="w-7 h-7 mx-auto opacity-50" />
-                  <div className="text-xs font-bold">No Save Points Yet</div>
-                  <p className="text-[11px] max-w-sm mx-auto">
-                    Give your current schedule a label above and click <strong>Save Point</strong>. You can store up to {MAX_SAVE_POINTS} checkpoints and revert back to any of them whenever you like.
+                <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-slate-300 bg-slate-50'}`}>
+                  <History className="w-7 h-7 mx-auto text-slate-400 opacity-60" />
+                  <div className="text-xs font-bold text-slate-600 dark:text-slate-300">No save points yet</div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Enter a label above and click <strong>Save Point</strong> to bookmark your current schedule state.
                   </p>
                 </div>
               ) : (
-                savePoints.map((point, idx) => {
+                savePoints.map((point) => {
                   const isEditingThis = editingSavePointId === point.id;
                   return (
                     <div
                       key={point.id}
-                      className={`p-3 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                        darkMode ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                      className={`p-3 rounded-xl border transition flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 ${
+                        darkMode
+                          ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
+                      <div className="min-w-0 flex-1">
                         {isEditingThis ? (
                           <div className="flex items-center space-x-1.5">
                             <input
                               type="text"
                               autoFocus
-                              maxLength={60}
+                              maxLength={80}
                               value={editingSavePointLabelInput}
                               onChange={(e) => setEditingSavePointLabelInput(e.target.value)}
                               onKeyDown={(e) => {
@@ -5086,7 +5115,7 @@ export default function App() {
                                 }
                               }}
                               className={`flex-1 px-2.5 py-1 text-xs font-bold rounded-lg border focus:ring-2 focus:ring-amber-500 focus:outline-none ${
-                                darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
+                                darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
                               }`}
                             />
                             <button
@@ -5107,53 +5136,53 @@ export default function App() {
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center space-x-2">
-                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                              #{savePoints.length - idx}
-                            </span>
-                            <span className="font-bold text-xs sm:text-sm truncate" title={point.label}>
-                              {point.label}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleStartRenameSavePoint(point)}
-                              className="p-1 rounded text-slate-400 hover:text-amber-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition flex-shrink-0"
-                              title="Rename Save Point"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
-                          </div>
+                          <>
+                            <div className="flex items-center space-x-1.5">
+                              <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">
+                                {point.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleStartRenameSavePoint(point)}
+                                className="p-1 rounded text-slate-400 hover:text-amber-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition flex-shrink-0"
+                                title="Rename Save Point"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                              <span className="flex items-center space-x-1">
+                                <Clock className="w-3 h-3" />
+                                <span>{formatSaveTimestamp(point.createdAt)}</span>
+                              </span>
+                              <span>•</span>
+                              <span>{point.activityCount} {point.activityCount === 1 ? 'activity' : 'activities'}</span>
+                            </div>
+                          </>
                         )}
+                      </div>
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                          <span className="flex items-center space-x-1">
-                            <Clock className="w-3 h-3" />
-                            <span>{formatSaveTimestamp(point.createdAt)}</span>
-                          </span>
-                          <span>•</span>
-                          <span>{point.activityCount} {point.activityCount === 1 ? 'activity' : 'activities'}</span>
+                      {!isEditingThis && (
+                        <div className="flex items-center space-x-1.5 flex-shrink-0 ml-auto">
+                          <button
+                            type="button"
+                            onClick={() => handleRevertToSavePoint(point)}
+                            className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
+                            title="Restore schedule to this save point (this save point remains saved)"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Revert</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSavePoint(point)}
+                            className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-red-500 hover:border-red-400/60 hover:bg-red-500/10 transition"
+                            title="Delete Save Point"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
-                      </div>
-
-                      <div className="flex items-center space-x-1.5 flex-shrink-0 self-end sm:self-center">
-                        <button
-                          type="button"
-                          onClick={() => handleRevertToSavePoint(point)}
-                          className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
-                          title="Restore this save point (non-destructive; keeps save point for future use)"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Revert</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSavePoint(point)}
-                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-500 hover:border-red-500/40 transition"
-                          title="Delete Save Point"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   );
                 })
@@ -5163,7 +5192,7 @@ export default function App() {
             {/* Footer */}
             <div className="flex items-center justify-between mt-5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <span className="text-[11px] text-slate-400">
-                Tip: Reverting pushes your prior grid to <strong>Undo</strong> and never deletes the save point.
+                Tip: Save points persist in cloud sync &amp; JSON backups.
               </span>
               <button
                 type="button"
@@ -5180,10 +5209,10 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 10: Admin Sandbox Links Manager (Create, Copy, Inspect, Rename, Delete) */}
-      {isSandboxModalOpen && isAdmin && (
+      {/* MODAL 10: Admin Sandbox Mirror Links Modal (Visible ONLY to Signed-In Admin) */}
+      {isSandboxModalOpen && isAdmin && !isReadOnly && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className={`w-full max-w-xl rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
+          <div className={`w-full max-w-2xl rounded-2xl border shadow-2xl p-6 transition-all max-h-[90vh] flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'}`}>
             {/* Header */}
             <div className="flex items-center justify-between border-b pb-3 border-slate-200 dark:border-slate-800">
               <div className="flex items-center space-x-2.5">
@@ -5192,13 +5221,13 @@ export default function App() {
                 </div>
                 <div>
                   <h2 className="text-lg font-bold flex items-center space-x-2">
-                    <span>Editable Sandbox Mirror Links</span>
+                    <span>Sandbox Mirror Links</span>
                     <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-300 border border-purple-500/30">
-                      {sandboxesList.length}
+                      {sandboxesList.length} Active
                     </span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Share isolated editable copies without affecting your Master Schedule.
+                    Generate isolated editable links for collaborators. Recipients can edit activities without affecting the master schedule.
                   </p>
                 </div>
               </div>
@@ -5213,7 +5242,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* Toast Feedback */}
+            {/* Feedback Toast */}
             {sandboxFeedback && (
               <div className="mt-3 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center space-x-2">
                 <Check className="w-4 h-4 text-emerald-500 flex-shrink-0" />
@@ -5221,17 +5250,28 @@ export default function App() {
               </div>
             )}
 
-            {/* Generate New Sandbox Form */}
+            {/* Create Sandbox Form */}
             {!isSandboxMode ? (
-              <form onSubmit={handleCreateSandbox} className="mt-4 p-3.5 rounded-xl border border-purple-200 dark:border-purple-900/50 bg-purple-50/50 dark:bg-purple-950/20 space-y-2.5">
-                <label className="block text-xs font-bold text-purple-800 dark:text-purple-300">
-                  Generate New Sandbox Copy (clones current {activities.length} Master activities)
-                </label>
+              <form
+                onSubmit={handleCreateSandbox}
+                className={`mt-4 p-3.5 rounded-xl border space-y-2.5 ${
+                  darkMode
+                    ? 'border-purple-800/50 bg-purple-950/20'
+                    : 'border-purple-200 bg-purple-50/60'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-purple-800 dark:text-purple-300">
+                  <span>Generate New Sandbox Copy</span>
+                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                    Clones current Master ({activities.length} activities)
+                  </span>
+                </div>
+
                 <div className="flex items-center space-x-2">
                   <input
                     type="text"
-                    maxLength={60}
-                    placeholder="e.g. Bio Unit Proposal, Day 2 Room Test..."
+                    maxLength={80}
+                    placeholder='Recipient / Purpose Label (e.g. "Bio Unit Review", "Draft for Sir Juan")'
                     value={newSandboxLabel}
                     onChange={(e) => setNewSandboxLabel(e.target.value)}
                     className={`flex-1 px-3 py-2 text-xs rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
@@ -5243,46 +5283,50 @@ export default function App() {
                     className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Create & Copy Link</span>
+                    <span>Create &amp; Copy Link</span>
                   </button>
                 </div>
               </form>
             ) : (
-              <div className="mt-4 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between">
-                <span>You are currently inspecting a sandbox. Exit to Master to create new sandbox copies.</span>
+              <div className="mt-4 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between">
+                <span>You are currently inspecting a sandbox copy. Exit to Master to generate a new sandbox from the master calendar.</span>
                 <button
-                  type="button"
                   onClick={() => {
                     setIsSandboxModalOpen(false);
                     window.location.hash = '';
                   }}
-                  className="bg-amber-600 text-white px-2.5 py-1 rounded-lg font-bold text-xs ml-2 flex-shrink-0"
+                  className="ml-3 px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold flex-shrink-0"
                 >
                   Exit to Master
                 </button>
               </div>
             )}
 
-            {/* List of Generated Sandboxes */}
+            {/* Existing Sandboxes List */}
             <div className="mt-4 flex-1 overflow-y-auto pr-1 space-y-2 min-h-[160px]">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                <span>Generated Sandbox Mirrors ({sandboxesList.length})</span>
+                <span>Inspect • Copy Link • Delete</span>
+              </div>
+
               {sandboxesList.length === 0 ? (
-                <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-slate-300 text-slate-500'}`}>
-                  <GitBranch className="w-7 h-7 mx-auto opacity-50" />
-                  <div className="text-xs font-bold">No Sandbox Links Generated Yet</div>
-                  <p className="text-[11px] max-w-sm mx-auto">
-                    Create a sandbox link above to share an editable clone of your schedule with unit heads or collaborators. Their edits stay isolated until you review and apply them.
+                <div className={`p-8 rounded-xl border border-dashed text-center space-y-1.5 ${darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-slate-300 bg-slate-50'}`}>
+                  <GitBranch className="w-7 h-7 mx-auto text-slate-400 opacity-60" />
+                  <div className="text-xs font-bold text-slate-600 dark:text-slate-300">No sandbox links generated yet</div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Create a sandbox link above to let someone propose schedule edits safely in an isolated mirror.
                   </p>
                 </div>
               ) : (
                 sandboxesList.map((sb) => {
                   const isEditingThis = editingSandboxId === sb.id;
                   const isCurrentlyOpen = sandboxId === sb.id;
-                  const actCount = Array.isArray(sb.activities) ? sb.activities.length : 0;
+                  const sbActCount = Array.isArray(sb.activities) ? sb.activities.length : 0;
 
                   return (
                     <div
                       key={sb.id}
-                      className={`p-3 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      className={`p-3 rounded-xl border transition flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 ${
                         isCurrentlyOpen
                           ? 'border-purple-500 bg-purple-500/10'
                           : darkMode
@@ -5290,13 +5334,13 @@ export default function App() {
                           : 'bg-slate-50 border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
+                      <div className="min-w-0 flex-1">
                         {isEditingThis ? (
                           <div className="flex items-center space-x-1.5">
                             <input
                               type="text"
                               autoFocus
-                              maxLength={60}
+                              maxLength={80}
                               value={editingSandboxLabelInput}
                               onChange={(e) => setEditingSandboxLabelInput(e.target.value)}
                               onKeyDown={(e) => {
@@ -5308,7 +5352,7 @@ export default function App() {
                                 }
                               }}
                               className={`flex-1 px-2.5 py-1 text-xs font-bold rounded-lg border focus:ring-2 focus:ring-purple-500 focus:outline-none ${
-                                darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
+                                darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
                               }`}
                             />
                             <button
@@ -5329,74 +5373,84 @@ export default function App() {
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center space-x-2">
-                            {isCurrentlyOpen && (
-                              <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-purple-600 text-white">
-                                Active
+                          <>
+                            <div className="flex items-center space-x-1.5">
+                              <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">
+                                {sb.label || 'Untitled Sandbox'}
                               </span>
-                            )}
-                            <span className="font-bold text-xs sm:text-sm truncate" title={sb.label}>
-                              {sb.label || 'Untitled Sandbox'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleStartRenameSandbox(sb)}
-                              className="p-1 rounded text-slate-400 hover:text-purple-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition flex-shrink-0"
-                              title="Rename Sandbox"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
-                          </div>
+                              {isCurrentlyOpen && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-600 text-white">
+                                  Active
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleStartRenameSandbox(sb)}
+                                className="p-1 rounded text-slate-400 hover:text-purple-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition flex-shrink-0"
+                                title="Rename Sandbox"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                              <span>Created: {formatSaveTimestamp(sb.createdAt)}</span>
+                              {sb.updatedAt && sb.updatedAt !== sb.createdAt && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-purple-600 dark:text-purple-400 font-semibold">
+                                    Edited: {formatSaveTimestamp(sb.updatedAt)}
+                                  </span>
+                                </>
+                              )}
+                              <span>•</span>
+                              <span>{sbActCount} {sbActCount === 1 ? 'act' : 'acts'}</span>
+                            </div>
+                          </>
                         )}
+                      </div>
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                          <span>Updated: {formatSaveTimestamp(sb.updatedAt || sb.createdAt)}</span>
-                          <span>•</span>
-                          <span>{actCount} {actCount === 1 ? 'activity' : 'activities'}</span>
+                      {!isEditingThis && (
+                        <div className="flex items-center space-x-1.5 flex-shrink-0 ml-auto">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const url = getSandboxShareUrl(sb.id);
+                              navigator.clipboard.writeText(url).then(() => {
+                                showSandboxToast(`Copied link for "${sb.label || 'Sandbox'}"!`);
+                              });
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1 ${
+                              darkMode
+                                ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                                : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                            }`}
+                            title="Copy Shareable Sandbox URL"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-purple-500" />
+                            <span>Copy Link</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsSandboxModalOpen(false);
+                              window.location.hash = `sandbox=${sb.id}`;
+                            }}
+                            className="bg-purple-600 hover:bg-purple-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
+                            title="Open & Inspect this Sandbox in the Calendar"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Inspect</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSandbox(sb)}
+                            className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-red-500 hover:border-red-400/60 hover:bg-red-500/10 transition"
+                            title="Delete Sandbox Link"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
-                      </div>
-
-                      <div className="flex items-center space-x-1.5 flex-shrink-0 self-end sm:self-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const url = getSandboxShareUrl(sb.id);
-                            navigator.clipboard?.writeText(url);
-                            showSandboxToast(`Copied link for "${sb.label || 'Sandbox'}"!`);
-                          }}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition flex items-center space-x-1 ${
-                            darkMode
-                              ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                              : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
-                          }`}
-                          title="Copy Shareable Sandbox URL"
-                        >
-                          <Copy className="w-3.5 h-3.5 text-purple-500" />
-                          <span>Copy Link</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsSandboxModalOpen(false);
-                            window.location.hash = `sandbox=${sb.id}`;
-                          }}
-                          className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition flex items-center space-x-1"
-                          title="Open and inspect this sandbox on the calendar grid"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Inspect</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSandbox(sb)}
-                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-500 hover:border-red-500/40 transition"
-                          title="Delete Sandbox Link"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   );
                 })
@@ -5406,7 +5460,7 @@ export default function App() {
             {/* Footer */}
             <div className="flex items-center justify-between mt-5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <span className="text-[11px] text-slate-400">
-                Recipients can add, edit, drag & delete events in their sandbox; tags & units stay locked.
+                Recipients can add, edit, drag &amp; delete activities inside their sandbox only.
               </span>
               <button
                 type="button"
@@ -5424,8 +5478,8 @@ export default function App() {
       )}
 
       {/* Footer */}
-      <footer className="text-center py-4 text-xs text-slate-400 dark:text-slate-600 border-t border-slate-200 dark:border-slate-900 mt-auto no-print">
-        YMSAT 2027 Schedule Planner • Real-time Firestore Cloud Sync • 5-Minute Precision Drag & Resize
+      <footer className="text-center py-4 text-xs text-slate-400 dark:text-slate-600 border-t border-slate-200/50 dark:border-slate-800/50 mt-auto no-print">
+        YMSAT 2027 Schedule Planner • Real-time Multi-User Sync Engine
       </footer>
     </div>
   );
